@@ -477,6 +477,14 @@ class Database {
                 } catch (\Throwable) {}
             }
 
+            // Ensure AI Hotfix tables exist (SQLite & MySQL)
+            try {
+                $hotfixMigration = dirname(__DIR__) . '/database/migrations/' . ($driver === 'sqlite' ? '2026_11_25_ai_hotfix_sqlite.sql' : '2026_11_25_ai_hotfix.sql');
+                if (is_file($hotfixMigration)) {
+                    $pdo->exec((string)file_get_contents($hotfixMigration));
+                }
+            } catch (\Throwable) {}
+
             // Ensure VendPulse product exists in central_products
             try {
                 $stmt = $pdo->prepare("SELECT id FROM central_products WHERE product_slug = 'vendpulse' OR product_code = 'VP'");
