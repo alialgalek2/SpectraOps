@@ -35,6 +35,21 @@ class SpectraTelemetryGateway
     }
 
     /**
+     * Queue a hotfix apply/failure/revert status to be reported on the next sync heartbeat.
+     */
+    public function reportHotfixStatus(int $hotfixId, string $state, string $note = ''): void
+    {
+        $this->ensureCacheDir();
+        $reportFile = $this->cacheDir . DIRECTORY_SEPARATOR . 'spectra_hotfix_report.json';
+        $this->writeJsonFile($reportFile, [
+            'hotfix_id'    => $hotfixId,
+            'hotfix_state' => $state,
+            'hotfix_note'  => substr($note, 0, 250),
+            'recorded_at'  => gmdate('c'),
+        ]);
+    }
+
+    /**
      * Auto-locate spectraops.json and instantiate the gateway.
      *
      * @throws RuntimeException If spectraops.json cannot be found or parsed.
@@ -159,6 +174,14 @@ class SpectraTelemetryGateway
             'events'         => array_values($events),
         ];
 
+        $reportFile = $this->cacheDir . DIRECTORY_SEPARATOR . 'spectra_hotfix_report.json';
+        $hfReport = $this->readJsonFile($reportFile, []);
+        if (!empty($hfReport['hotfix_id']) && !empty($hfReport['hotfix_state'])) {
+            $body['hotfix_id'] = (int)$hfReport['hotfix_id'];
+            $body['hotfix_state'] = (string)$hfReport['hotfix_state'];
+            $body['hotfix_note'] = (string)($hfReport['hotfix_note'] ?? '');
+        }
+
         $apiBase = rtrim((string)($this->config['api_base'] ?? ($this->config['hub_url'] ?? '') . '/api/v1'), '/');
         $endpoint = $apiBase . '/sync';
 
@@ -193,6 +216,9 @@ class SpectraTelemetryGateway
                     static fn($e) => is_array($e) && !in_array($e['event_id'] ?? '', $sentIds, true)
                 ));
                 $this->writeJsonFile($this->outboxFile, $remaining);
+            }
+            if (is_file($reportFile)) {
+                @unlink($reportFile);
             }
 
             return array_merge($decoded, ['synced' => true]);

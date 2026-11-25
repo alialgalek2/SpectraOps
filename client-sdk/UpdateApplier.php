@@ -143,6 +143,293 @@ PEM;
         ];
     }
 
+    /**
+     * Download and apply a targeted AI hotfix package with manifest validation,
+     * file backup, php -l verification, automatic restore on failure, and idempotency.
+     */
+    public function applyHotfix(
+        string $downloadUrl,
+        string $expectedChecksum,
+        string $signatureBase64,
+        int $hotfixId,
+        string $bearerToken = ''
+    ): array {
+        if ($this->isHotfixApplied($hotfixId)) {
+            return [
+                'success'         => true,
+                'already_applied' => true,
+                'hotfix_id'       => $hotfixId,
+                'hotfix_state'    => 'applied',
+                'message'         => "Hotfix #{$hotfixId} is already applied.",
+            ];
+        }
+
+        if (!$this->verifyChecksumSignature($expectedChecksum, $signatureBase64)) {
+            return [
+                'success'      => false,
+                'hotfix_id'    => $hotfixId,
+                'hotfix_state' => 'apply_failed',
+                'error'        => 'Cryptographic signature verification failed.',
+            ];
+        }
+
+        $tempFile = tempnam(sys_get_temp_dir(), 'hf_pkg_');
+        if (!$tempFile) {
+            return [
+                'success'      => false,
+                'hotfix_id'    => $hotfixId,
+                'hotfix_state' => 'apply_failed',
+                'error'        => 'Unable to create temporary file.',
+            ];
+        }
+
+        $ch = curl_init($downloadUrl);
+        $fp = fopen($tempFile, 'wb');
+        $headers = ['Accept: application/zip'];
+        if ($bearerToken !== '') {
+            $headers[] = 'Authorization: Bearer ' . $bearerToken;
+        }
+        curl_setopt_array($ch, [
+            CURLOPT_FILE           => $fp,
+            CURLOPT_HEADER         => 0,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_TIMEOUT        => 60,
+            CURLOPT_HTTPHEADER     => $headers,
+        ]);
+        $execResult = curl_exec($ch);
+        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        unset($ch);
+        fclose($fp);
+
+        if (!$execResult || $httpCode < 200 || $httpCode >= 300) {
+            @unlink($tempFile);
+            return [
+                'success'      => false,
+                'hotfix_id'    => $hotfixId,
+                'hotfix_state' => 'apply_failed',
+                'error'        => "Failed to download hotfix (HTTP {$httpCode}).",
+            ];
+        }
+
+        try {
+            return $this->applyHotfixFromArchive($tempFile, $expectedChecksum, $signatureBase64, $hotfixId);
+        } finally {
+            @unlink($tempFile);
+        }
+    }
+
+    /**
+     * Verify and apply a local hotfix zip archive (used by applyHotfix and tests).
+     */
+    public function applyHotfixFromArchive(
+        string $zipPath,
+        string $expectedChecksum,
+        string $signatureBase64,
+        int $hotfixId
+    ): array {
+        if ($this->isHotfixApplied($hotfixId)) {
+            return [
+                'success'         => true,
+                'already_applied' => true,
+                'hotfix_id'       => $hotfixId,
+                'hotfix_state'    => 'applied',
+                'message'         => "Hotfix #{$hotfixId} is already applied.",
+            ];
+        }
+
+        if (!is_file($zipPath) || !$this->verifyChecksumSignature($expectedChecksum, $signatureBase64)) {
+            return [
+                'success'      => false,
+                'hotfix_id'    => $hotfixId,
+                'hotfix_state' => 'apply_failed',
+                'error'        => 'Invalid hotfix signature or missing archive.',
+            ];
+        }
+
+        $actualChecksum = (string)hash_file('sha256', $zipPath);
+        if (!hash_equals($expectedChecksum, $actualChecksum)) {
+            return [
+                'success'      => false,
+                'hotfix_id'    => $hotfixId,
+                'hotfix_state' => 'apply_failed',
+                'error'        => 'SHA-256 checksum mismatch.',
+            ];
+        }
+
+        $zip = new ZipArchive();
+        if ($zip->open($zipPath) !== true) {
+            return [
+                'success'      => false,
+                'hotfix_id'    => $hotfixId,
+                'hotfix_state' => 'apply_failed',
+                'error'        => 'Unable to open hotfix archive.',
+            ];
+        }
+
+        $archiveError = $this->validateArchive($zip);
+        if ($archiveError !== null) {
+            $zip->close();
+            return [
+                'success'      => false,
+                'hotfix_id'    => $hotfixId,
+                'hotfix_state' => 'apply_failed',
+                'error'        => 'Unsafe hotfix archive: ' . $archiveError,
+            ];
+        }
+
+        $manifestRaw = $zip->getFromName('hotfix_manifest.json');
+        $manifest = is_string($manifestRaw) ? json_decode($manifestRaw, true) : null;
+        if (!is_array($manifest) || empty($manifest['files']) || !is_array($manifest['files'])) {
+            $zip->close();
+            return [
+                'success'      => false,
+                'hotfix_id'    => $hotfixId,
+                'hotfix_state' => 'apply_failed',
+                'error'        => 'Missing or invalid hotfix_manifest.json.',
+            ];
+        }
+
+        // Reject any zip entry not listed in manifest['files'] (except hotfix_manifest.json)
+        $expectedFiles = $manifest['files'];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $entryName = str_replace('\\', '/', (string)$zip->getNameIndex($i));
+            if ($entryName === 'hotfix_manifest.json') {
+                continue;
+            }
+            if (!array_key_exists($entryName, $expectedFiles)) {
+                $zip->close();
+                return [
+                    'success'      => false,
+                    'hotfix_id'    => $hotfixId,
+                    'hotfix_state' => 'apply_failed',
+                    'error'        => "Unlisted zip entry rejected: {$entryName}",
+                ];
+            }
+        }
+
+        // Verify each file's hash & path containment before touching disk
+        $appRootReal = realpath($this->appRoot) ?: $this->appRoot;
+        $stagedContents = [];
+        foreach ($expectedFiles as $relPath => $expectedFileHash) {
+            $norm = ltrim(str_replace('\\', '/', (string)$relPath), './');
+            if ($norm === '' || str_starts_with($norm, '/') || preg_match('/^[A-Za-z]:\//', $norm) || in_array('..', explode('/', $norm), true)) {
+                $zip->close();
+                return [
+                    'success'      => false,
+                    'hotfix_id'    => $hotfixId,
+                    'hotfix_state' => 'apply_failed',
+                    'error'        => "Invalid manifest path: {$relPath}",
+                ];
+            }
+            $content = $zip->getFromName((string)$relPath);
+            if ($content === false || !hash_equals((string)$expectedFileHash, hash('sha256', $content))) {
+                $zip->close();
+                return [
+                    'success'      => false,
+                    'hotfix_id'    => $hotfixId,
+                    'hotfix_state' => 'apply_failed',
+                    'error'        => "Manifest file hash mismatch for {$relPath}",
+                ];
+            }
+            $stagedContents[$norm] = $content;
+        }
+        $zip->close();
+
+        // Backup existing files and apply replacements
+        $backupDir = rtrim($appRootReal, '/\\') . '/storage/cache/hotfix_backups/hotfix_' . $hotfixId;
+        if (!is_dir($backupDir)) {
+            @mkdir($backupDir, 0750, true);
+        }
+
+        $backups = [];
+        $appliedPaths = [];
+        $phpBin = PHP_BINARY ?: 'php';
+
+        try {
+            foreach ($stagedContents as $norm => $content) {
+                $dest = rtrim($appRootReal, '/\\') . '/' . $norm;
+                $destDir = dirname($dest);
+                if (!is_dir($destDir)) {
+                    @mkdir($destDir, 0755, true);
+                }
+                $parentReal = realpath($destDir);
+                if ($parentReal === false || !str_starts_with(str_replace('\\', '/', $parentReal), str_replace('\\', '/', $appRootReal))) {
+                    throw new RuntimeException("Path escapes appRoot: {$norm}");
+                }
+
+                $existed = is_file($dest);
+                $backupFile = $backupDir . '/' . str_replace('/', '__', $norm) . '.bak';
+                if ($existed) {
+                    @copy($dest, $backupFile);
+                }
+                $backups[] = ['dest' => $dest, 'existed' => $existed, 'backup' => $backupFile];
+
+                if (@file_put_contents($dest, $content) === false) {
+                    throw new RuntimeException("Failed to write {$norm}");
+                }
+                $appliedPaths[] = $dest;
+
+                if (str_ends_with(strtolower($dest), '.php')) {
+                    $out = [];
+                    $code = 0;
+                    @exec(escapeshellarg($phpBin) . ' -l ' . escapeshellarg($dest) . ' 2>&1', $out, $code);
+                    if ($code !== 0) {
+                        throw new RuntimeException("Syntax check failed for {$norm}: " . implode(' ', $out));
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            // Restore backups
+            foreach ($backups as $b) {
+                if ($b['existed'] && is_file($b['backup'])) {
+                    @copy($b['backup'], $b['dest']);
+                } elseif (!$b['existed'] && is_file($b['dest'])) {
+                    @unlink($b['dest']);
+                }
+            }
+            return [
+                'success'      => false,
+                'hotfix_id'    => $hotfixId,
+                'hotfix_state' => 'reverted',
+                'error'        => $e->getMessage(),
+            ];
+        }
+
+        $this->markHotfixApplied($hotfixId);
+
+        return [
+            'success'      => true,
+            'hotfix_id'    => $hotfixId,
+            'hotfix_state' => 'applied',
+            'files'        => array_keys($stagedContents),
+            'checksum'     => $actualChecksum,
+        ];
+    }
+
+    private function isHotfixApplied(int $hotfixId): bool
+    {
+        $stateFile = rtrim($this->appRoot, '/\\') . '/storage/cache/spectra_applied_hotfixes.json';
+        if (!is_file($stateFile)) {
+            return false;
+        }
+        $data = json_decode((string)file_get_contents($stateFile), true);
+        return is_array($data) && (($data[(string)$hotfixId] ?? '') === 'applied');
+    }
+
+    private function markHotfixApplied(int $hotfixId): void
+    {
+        $cacheDir = rtrim($this->appRoot, '/\\') . '/storage/cache';
+        if (!is_dir($cacheDir)) {
+            @mkdir($cacheDir, 0755, true);
+        }
+        $stateFile = $cacheDir . '/spectra_applied_hotfixes.json';
+        $data = is_file($stateFile) ? (json_decode((string)file_get_contents($stateFile), true) ?: []) : [];
+        $data[(string)$hotfixId] = 'applied';
+        @file_put_contents($stateFile, json_encode($data, JSON_PRETTY_PRINT), LOCK_EX);
+    }
+
     private function logSecurityAlert(string $msg): void {
         error_log("[SECURITY ALERT][UpdateApplier] " . $msg);
     }
