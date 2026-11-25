@@ -192,6 +192,10 @@
     set('err-trace', err.stack_trace || 'No stack trace was sent for this incident.');
     var clr = document.getElementById('err-clear');
     if (clr) { if (opts.clearHref) { clr.href = opts.clearHref; clr.hidden = false; } else { clr.hidden = true; } }
+    var draftInp = document.getElementById('err-draft-id');
+    var draftBtn = document.getElementById('err-draft-btn');
+    if (draftInp) { draftInp.value = err.id ? String(err.id) : ''; }
+    if (draftBtn) { draftBtn.hidden = !err.id; }
     SO.open('#err-dialog');
   };
 
@@ -296,5 +300,42 @@
         navBtn.setAttribute('aria-expanded', isMobile ? 'false' : 'true');
       }
     } catch (_) {}
+
+    /* AI hotfix approval gate (checkbox + note required) */
+    var hfCheck = document.getElementById('hf-confirm');
+    var hfNote = document.getElementById('hf-note');
+    var hfBtn = document.getElementById('hf-approve-btn');
+    function syncApproveBtn() {
+      if (!hfBtn || !hfCheck || !hfNote) return;
+      var blocked = hfBtn.hasAttribute('data-blocked');
+      hfBtn.disabled = blocked || !hfCheck.checked || hfNote.value.trim().length === 0;
+    }
+    if (hfCheck && hfNote && hfBtn) {
+      hfCheck.addEventListener('change', syncApproveBtn);
+      hfNote.addEventListener('input', syncApproveBtn);
+      syncApproveBtn();
+    }
+
+    /* AI hotfix status polling (every 5s while drafting / rolling_out / verifying, paused when tab hidden) */
+    var pollRoot = document.getElementById('hf-poll-root');
+    if (pollRoot) {
+      var hfId = pollRoot.getAttribute('data-poll-hotfix-id');
+      var hfStatus = pollRoot.getAttribute('data-poll-status') || '';
+      if (hfId && (hfStatus === 'drafting' || hfStatus === 'rolling_out' || hfStatus === 'verifying')) {
+        setInterval(function () {
+          if (document.hidden) return;
+          fetch('api/v1/hotfix.php?action=get&id=' + encodeURIComponent(hfId), { credentials: 'same-origin' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (res) {
+              if (res && res.status === 'success' && res.data && res.data.hotfix) {
+                if (res.data.hotfix.status !== hfStatus) {
+                  window.location.reload();
+                }
+              }
+            })
+            .catch(function () {});
+        }, 5000);
+      }
+    }
   });
 })();

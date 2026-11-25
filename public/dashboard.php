@@ -10,6 +10,8 @@ require_once dirname(__DIR__) . '/src/RateLimiter.php';
 require_once dirname(__DIR__) . '/src/Services/LicenseManager.php';
 require_once dirname(__DIR__) . '/src/Services/VendPulseLicenseService.php';
 require_once dirname(__DIR__) . '/src/Services/QuickLinkService.php';
+require_once dirname(__DIR__) . '/src/Hotfix/HotfixService.php';
+require_once dirname(__DIR__) . '/src/Hotfix/HotfixView.php';
 if (file_exists(dirname(__DIR__) . '/services/GeminiHotfixAgent.php')) {
     require_once dirname(__DIR__) . '/services/GeminiHotfixAgent.php';
 } elseif (file_exists(dirname(__DIR__) . '/src/Services/GeminiHotfixAgent.php')) {
@@ -20,6 +22,8 @@ use FleetHub\Database;
 use FleetHub\FleetService;
 use FleetHub\RateLimiter;
 use FleetHub\Services\QuickLinkService;
+use FleetHub\Hotfix\HotfixService;
+use FleetHub\Hotfix\HotfixView;
 use App\Services\LicenseManager;
 use App\Services\VendPulseLicenseService;
 use App\Services\GeminiHotfixAgent;
@@ -1272,6 +1276,74 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && in_array
     exit;
 }
 
+// Action: AI Hotfix actions (draft, approve, reject, advance, rollback, redraft)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['hotfix_draft', 'hotfix_approve', 'hotfix_reject', 'hotfix_advance', 'hotfix_rollback', 'hotfix_redraft'], true)) {
+    $hfAction = (string)$_POST['action'];
+    $hfService = new HotfixService($pdo);
+    $uid = (int)($_SESSION['fleet_user_id'] ?? 0);
+    $uRole = (string)($_SESSION['fleet_user_role'] ?? 'viewer');
+    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1');
+    $hfId = (int)($_POST['hotfix_id'] ?? 0);
+
+    try {
+        if ($hfAction === 'hotfix_draft') {
+            $errId = (int)($_POST['error_id'] ?? 0);
+            $nowExpr = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+            $eRow = $pdo->prepare("SELECT e.id, d.id AS deployment_id, d.product_id, d.current_version FROM central_error_logs e JOIN central_deployments d ON e.deployment_id = d.id WHERE e.id = ? LIMIT 1");
+            $eRow->execute([$errId]);
+            $er = $eRow->fetch(PDO::FETCH_ASSOC);
+            if (!$er) {
+                throw new \RuntimeException('Error incident not found.');
+            }
+            $baseVer = ltrim(trim((string)($er['current_version'] ?? '1.0.0')), 'vV') ?: '1.0.0';
+            $pdo->prepare("INSERT INTO central_hotfixes (error_id, deployment_id, product_id, status, base_version, triggered_by_user_id, created_at, updated_at) VALUES (?, ?, ?, 'drafting', ?, ?, {$nowExpr}, {$nowExpr})")
+                ->execute([$errId, (int)$er['deployment_id'], (int)$er['product_id'], $baseVer, $uid ?: null]);
+            $hfId = (int)$pdo->lastInsertId();
+            $worker = dirname(__DIR__) . '/bin/hotfix-draft.php';
+            $phpBin = PHP_BINARY ?: 'php';
+            if (strncasecmp(PHP_OS, 'WIN', 3) === 0) {
+                @pclose(@popen("start /B \"\" \"{$phpBin}\" \"{$worker}\" --error-id={$errId} --hotfix-id={$hfId} --user-id={$uid} > NUL 2>&1", 'r'));
+            } else {
+                @exec("\"{$phpBin}\" \"{$worker}\" --error-id={$errId} --hotfix-id={$hfId} --user-id={$uid} > /dev/null 2>&1 &");
+            }
+            $_SESSION['flash_feedback'] = ['msg' => "AI hotfix #{$hfId} is drafting in the background.", 'type' => 'success'];
+        } elseif ($hfAction === 'hotfix_approve') {
+            $note = trim((string)($_POST['note'] ?? ''));
+            $confirm = !empty($_POST['confirm_check']) && (($_POST['confirm'] ?? '') === 'true');
+            $hfService->approveAndStartCanary($hfId, $uid, $uRole, $note, $confirm, $ip);
+            $_SESSION['flash_feedback'] = ['msg' => "Hotfix #{$hfId} approved and canary rollout started.", 'type' => 'success'];
+        } elseif ($hfAction === 'hotfix_reject') {
+            $hfService->reject($hfId, $uid, $uRole, trim((string)($_POST['note'] ?? '')), $ip);
+            $_SESSION['flash_feedback'] = ['msg' => "Hotfix #{$hfId} rejected.", 'type' => 'info'];
+        } elseif ($hfAction === 'hotfix_advance') {
+            $res = $hfService->advanceWave($hfId, $uid, $uRole, $ip);
+            $_SESSION['flash_feedback'] = ['msg' => "Hotfix #{$hfId} advanced ({$res['status']}).", 'type' => 'success'];
+        } elseif ($hfAction === 'hotfix_rollback') {
+            $hfService->rollback($hfId, $uid, trim((string)($_POST['note'] ?? 'Rolled back manually')), false, $ip);
+            $_SESSION['flash_feedback'] = ['msg' => "Hotfix #{$hfId} rolled back.", 'type' => 'info'];
+        } elseif ($hfAction === 'hotfix_redraft') {
+            $hf = $hfService->getHotfix($hfId);
+            if ($hf) {
+                $nowExpr = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+                $pdo->prepare("UPDATE central_hotfixes SET status = 'drafting', updated_at = {$nowExpr} WHERE id = ?")->execute([$hfId]);
+                $worker = dirname(__DIR__) . '/bin/hotfix-draft.php';
+                $phpBin = PHP_BINARY ?: 'php';
+                $eId = (int)$hf['error_id'];
+                if (strncasecmp(PHP_OS, 'WIN', 3) === 0) {
+                    @pclose(@popen("start /B \"\" \"{$phpBin}\" \"{$worker}\" --error-id={$eId} --hotfix-id={$hfId} --user-id={$uid} > NUL 2>&1", 'r'));
+                } else {
+                    @exec("\"{$phpBin}\" \"{$worker}\" --error-id={$eId} --hotfix-id={$hfId} --user-id={$uid} > /dev/null 2>&1 &");
+                }
+            }
+            $_SESSION['flash_feedback'] = ['msg' => "Re-drafting hotfix #{$hfId}…", 'type' => 'info'];
+        }
+    } catch (\Throwable $e) {
+        $_SESSION['flash_feedback'] = ['msg' => $e->getMessage(), 'type' => 'danger'];
+    }
+    header('Location: dashboard.php?page=hotfix' . ($hfId > 0 ? '&id=' . $hfId : ''));
+    exit;
+}
+
 // Action: Update Support Ticket Status (Converted from GET to POST for CSRF safety) (H1)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'resolve_ticket') {
     $ticketId = (int)($_POST['ticket_id'] ?? 0);
@@ -1993,6 +2065,47 @@ usort($latencyList, fn($a, $b) => $b['latency'] <=> $a['latency']);
 $maxLatencyBar = !empty($latencyList) ? max(60.0, max(array_column($latencyList, 'latency'))) : 60.0;
 $maxMemoryBar = !empty($memoryList) ? max(256.0, max(array_column($memoryList, 'memory'))) : 256.0;
 
+$needsReviewHotfixCount = 0;
+$hotfixQueue = [];
+$selectedHotfix = null;
+$selectedRollout = [];
+$hotfixPlan = null;
+$hotfixLoadError = false;
+try {
+    $needsReviewHotfixCount = (int)$pdo->query("SELECT COUNT(*) FROM central_hotfixes WHERE status = 'needs_review'")->fetchColumn();
+    if ($activePage === 'hotfix') {
+        $hfSvc = new HotfixService($pdo);
+        $hotfixQueue = $pdo->query("
+            SELECT h.id, h.error_id, h.deployment_id, h.product_id, h.status, h.diagnosis, h.confidence,
+                   h.lines_added, h.lines_removed, h.base_version, h.model, h.created_at,
+                   e.error_message, e.file_path, e.line_number, e.occurrences,
+                   d.client_name, p.product_name
+            FROM central_hotfixes h
+            JOIN central_error_logs e ON h.error_id = e.id
+            JOIN central_deployments d ON h.deployment_id = d.id
+            JOIN central_products p ON h.product_id = p.id
+            ORDER BY h.id DESC
+            LIMIT 100
+        ")->fetchAll(PDO::FETCH_ASSOC);
+        $reqHfId = (int)($_GET['id'] ?? 0);
+        if ($reqHfId > 0) {
+            $selectedHotfix = $hfSvc->getHotfix($reqHfId);
+        } elseif (!empty($hotfixQueue)) {
+            $selectedHotfix = $hfSvc->getHotfix((int)$hotfixQueue[0]['id']);
+        }
+        if ($selectedHotfix) {
+            $selectedRollout = $hfSvc->getRolloutRows((int)$selectedHotfix['id']);
+            if ($selectedHotfix['status'] === 'needs_review') {
+                $hotfixPlan = $hfSvc->planRolloutWaves((int)$selectedHotfix['product_id'], (string)$selectedHotfix['base_version'], (int)$selectedHotfix['deployment_id']);
+            }
+        }
+    }
+} catch (\Throwable $e) {
+    if ($activePage === 'hotfix') {
+        $hotfixLoadError = true;
+    }
+}
+
 // Filter deployments for table view if status filter active
 $filteredDeployments = $deployments;
 if ($filterStatus !== 'all') {
@@ -2034,6 +2147,7 @@ if ($filterStatus !== 'all') {
 <a class="rail-link" href="?page=tickets" <?= so_current($activePage, 'tickets') ?> title="Tickets"><span class="rail-link-main"><?= so_icon('life-buoy') ?><span class="rail-label">Tickets</span></span><span class="count <?= $openTicketsCount > 0 ? 'count-warn' : '' ?>"><?= (int)$openTicketsCount ?></span></a>
 <div class="rail-group">Distribute</div>
 <a class="rail-link" href="?page=releases" <?= so_current($activePage, 'releases', 'updates') ?> title="Releases"><span class="rail-link-main"><?= so_icon('package') ?><span class="rail-label">Releases</span></span><span class="count"><?= count($releases) ?></span></a>
+<a class="rail-link" href="?page=hotfix" <?= so_current($activePage, 'hotfix') ?> title="AI hotfix"><span class="rail-link-main"><?= so_icon('cpu') ?><span class="rail-label">AI hotfix</span></span><span class="count <?= $needsReviewHotfixCount > 0 ? 'count-warn' : '' ?>"><?= (int)$needsReviewHotfixCount ?></span></a>
 <a class="rail-link" href="?page=products" <?= so_current($activePage, 'products') ?> title="Products"><span class="rail-link-main"><?= so_icon('package') ?><span class="rail-label">Products</span></span><span class="count"><?= count($products) ?></span></a>
 <div class="rail-group">Licensing</div>
 <a class="rail-link" href="?page=licenses" <?= so_current($activePage, 'licenses') ?> title="Licenses"><span class="rail-link-main"><?= so_icon('key-round') ?><span class="rail-label">Licenses</span></span><span class="count"><?= count($licensesList) + (int)($vpStats['total'] ?? 0) ?></span></a>
@@ -2066,6 +2180,8 @@ if ($filterStatus !== 'all') {
       <h1>Tickets</h1><p>Support requests sent from client systems. Status changes sync back to the client.</p>
     <?php elseif (in_array($activePage, ['releases', 'updates'])): ?>
       <h1>Releases</h1><p>Update packages clients download from this hub.</p>
+    <?php elseif ($activePage === 'hotfix'): ?>
+      <h1>AI hotfix</h1><p>The AI drafts a fix for an incident. You review it, then roll it out in stages.</p>
     <?php elseif ($activePage === 'products'): ?>
       <h1>Products</h1><p>Managed products and version catalog.</p>
     <?php elseif ($activePage === 'licenses'): ?>
@@ -2089,6 +2205,8 @@ if ($filterStatus !== 'all') {
     <?php elseif (in_array($activePage, ['releases', 'updates'])): ?>
       <button type="button" class="btn" data-open="#dlg-product"><?= so_icon('plus') ?>New product</button>
       <button type="button" class="btn btn-primary" data-open="#dlg-publish"><?= so_icon('upload') ?>Publish release</button>
+    <?php elseif ($activePage === 'hotfix'): ?>
+      <a class="btn" href="?page=errors"><?= so_icon('bug') ?>Pick another incident</a>
     <?php elseif ($activePage === 'products'): ?>
       <button type="button" class="btn btn-primary" data-open="#dlg-product"><?= so_icon('plus') ?>New product</button>
     <?php elseif ($activePage === 'licenses'): ?>
@@ -2724,6 +2842,10 @@ if ($filterStatus !== 'all') {
   </table>
 </div>
 
+<?php elseif ($activePage === 'hotfix'): ?>
+<!-- ================= VIEW: AI HOTFIX ================= -->
+<?= HotfixView::renderPage($hotfixQueue, $selectedHotfix, $selectedRollout, $hotfixPlan, $isAdmin, (string)($_SESSION['csrf_token'] ?? ''), $hotfixLoadError) ?>
+
 <?php elseif ($activePage === 'licenses'): ?>
 <!-- ================= VIEW: LICENSES ================= -->
 <div class="content">
@@ -2945,6 +3067,14 @@ if ($filterStatus !== 'all') {
     </div>
     <div class="overlay-foot">
       <a class="btn btn-danger is-left" id="err-clear" href="#" data-confirm="Clear this error from the stream?" hidden><?= so_icon('trash-2') ?>Clear error</a>
+      <?php if ($isAdmin): ?>
+      <form method="post" action="dashboard.php?page=hotfix" class="inline" id="err-draft-form">
+        <input type="hidden" name="action" value="hotfix_draft">
+        <input type="hidden" name="error_id" id="err-draft-id" value="">
+        <input type="hidden" name="csrf_token" value="<?= so_e($_SESSION['csrf_token'] ?? '') ?>">
+        <button type="submit" class="btn btn-primary" id="err-draft-btn"><?= so_icon('cpu') ?>Draft a hotfix</button>
+      </form>
+      <?php endif; ?>
       <button type="button" class="btn" data-close>Close</button>
     </div>
   </div>
