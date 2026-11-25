@@ -478,8 +478,9 @@ if (!empty($incomingErrors) && is_array($incomingErrors)) {
                 $lastErrorId = (int)$pdo->lastInsertId();
             }
 
-            // Autonomous Healing Trigger: Dispatch non-blocking daemon on critical/fatal errors
-            if ($lastErrorId > 0 && in_array($errLevel, ['FATAL', 'ERROR', 'CRITICAL'], true)) {
+            // Legacy Autonomous Healing Trigger (gated behind LEGACY_AUTOHEAL_ENABLED, default false)
+            $legacyAutoHeal = filter_var(getenv('LEGACY_AUTOHEAL_ENABLED') ?: 'false', FILTER_VALIDATE_BOOLEAN);
+            if ($legacyAutoHeal && $lastErrorId > 0 && in_array($errLevel, ['FATAL', 'ERROR', 'CRITICAL'], true)) {
                 $checkInFlight = $pdo->prepare("
                     SELECT id FROM central_error_logs 
                     WHERE deployment_id = ? AND file_path = ? AND line_number = ? AND error_message = ? 
@@ -563,6 +564,25 @@ if (!empty($incomingTickets) && is_array($incomingTickets)) {
         } catch (\Throwable $tEx) {
             writeIngestLog("Ticket insert failed: " . $tEx->getMessage());
         }
+    }
+}
+
+// 8.5b Record client hotfix apply/failure/revert status if reported in heartbeat
+if (!empty($payload['hotfix_id']) && !empty($payload['hotfix_state'])) {
+    $hfId = (int)$payload['hotfix_id'];
+    $hfState = strtolower(trim((string)$payload['hotfix_state']));
+    $hfNote = substr(trim((string)($payload['hotfix_note'] ?? '')), 0, 250);
+    if ($hfId > 0 && in_array($hfState, ['applied', 'apply_failed', 'reverted'], true)) {
+        try {
+            $mapped = $hfState === 'apply_failed' ? 'failed' : $hfState;
+            $appliedSql = $mapped === 'applied' ? ", applied_at = {$nowUtcExpr}" : '';
+            $thisStmt = $pdo->prepare("
+                UPDATE central_hotfix_rollout
+                SET state = ?, note = CASE WHEN ? != '' THEN ? ELSE note END {$appliedSql}
+                WHERE hotfix_id = ? AND deployment_id = ?
+            ");
+            $thisStmt->execute([$mapped, $hfNote, $hfNote, $hfId, $deploymentId]);
+        } catch (\Throwable) {}
     }
 }
 

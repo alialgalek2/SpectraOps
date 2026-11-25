@@ -149,6 +149,22 @@ class SyncGatewayService
             $this->insertHeartbeat($matchedId, $memMb ?? 0.0, (float)($latMs ?? 0), $diskGb ?? 0.0, $users24 ?? 0, $loadAvg, $nowExpr);
         }
 
+        // Update hotfix rollout state if client reported hotfix_id + hotfix_state
+        $hfId = (int)($payload['hotfix_id'] ?? ($telemetry['hotfix_id'] ?? 0));
+        $hfState = strtolower(trim((string)($payload['hotfix_state'] ?? ($telemetry['hotfix_state'] ?? ''))));
+        if ($hfId > 0 && in_array($hfState, ['applied', 'apply_failed', 'reverted'], true)) {
+            try {
+                $mapped = $hfState === 'apply_failed' ? 'failed' : $hfState;
+                $hfNote = substr(trim((string)($payload['hotfix_note'] ?? ($telemetry['hotfix_note'] ?? ''))), 0, 250);
+                $appliedSql = $mapped === 'applied' ? ", applied_at = {$nowExpr}" : '';
+                $this->pdo->prepare("
+                    UPDATE central_hotfix_rollout
+                    SET state = ?, note = CASE WHEN ? != '' THEN ? ELSE note END {$appliedSql}
+                    WHERE hotfix_id = ? AND deployment_id = ?
+                ")->execute([$mapped, $hfNote, $hfNote, $hfId, $matchedId]);
+            } catch (\Throwable) {}
+        }
+
         // Process outbox events idempotently
         $processedEvents = 0;
         $events = is_array($payload['events'] ?? null) ? $payload['events'] : [];

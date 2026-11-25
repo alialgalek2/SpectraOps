@@ -191,6 +191,114 @@ if ($rawProductSlug !== '') {
     }
 }
 
+$isSqlite = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite');
+$nowExpr = $isSqlite ? "datetime('now')" : "UTC_TIMESTAMP()";
+$depId = (int)$deployment['deployment_id'];
+
+// Helper: find active wave for a hotfix
+$findEligibleHotfix = static function (PDO $pdo, int $depId, int $productId, string $cleanVer, ?int $onlyHotfixId = null): ?array {
+    $sql = "
+        SELECT h.id, h.base_version, h.diagnosis, h.package_path, h.package_sha256, h.signature, h.created_at,
+               r.id AS rollout_id, r.wave, r.state
+        FROM central_hotfix_rollout r
+        JOIN central_hotfixes h ON r.hotfix_id = h.id
+        WHERE r.deployment_id = ?
+          AND h.product_id = ?
+          AND h.base_version = ?
+          AND h.status IN ('rolling_out', 'verifying')
+          AND r.state IN ('pending', 'delivered')
+    ";
+    $params = [$depId, $productId, $cleanVer];
+    if ($onlyHotfixId !== null) {
+        $sql .= " AND h.id = ?";
+        $params[] = $onlyHotfixId;
+    }
+    $sql .= " ORDER BY h.id DESC LIMIT 5";
+    $st = $pdo->prepare($sql);
+    $st->execute($params);
+    $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+
+    foreach ($rows as $cand) {
+        $hfId = (int)$cand['id'];
+        $allWaves = $pdo->prepare("SELECT wave, state FROM central_hotfix_rollout WHERE hotfix_id = ?");
+        $allWaves->execute([$hfId]);
+        $waveRows = $allWaves->fetchAll(PDO::FETCH_ASSOC);
+        $activeWave = null;
+        foreach (['canary', 'wave1', 'wave2'] as $w) {
+            $inW = array_filter($waveRows, static fn($x) => $x['wave'] === $w);
+            if (empty($inW)) continue;
+            $hasPending = false;
+            foreach ($inW as $x) {
+                if ($x['state'] !== 'verified') { $hasPending = true; break; }
+            }
+            if ($hasPending) { $activeWave = $w; break; }
+        }
+        if ($activeWave === $cand['wave']) {
+            return $cand;
+        }
+    }
+    return null;
+};
+
+// Authenticated hotfix package download (blocks out-of-wave URL guessing)
+if (($_GET['action'] ?? '') === 'download_hotfix') {
+    $reqHotfixId = (int)($_GET['hotfix_id'] ?? 0);
+    $eligible = ($reqHotfixId > 0) ? $findEligibleHotfix($pdo, $depId, (int)$deployment['product_id'], $cleanCurrentVer, $reqHotfixId) : null;
+    if (!$eligible || empty($eligible['package_path']) || !is_file((string)$eligible['package_path'])) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Hotfix package is not available for this deployment.']);
+        exit;
+    }
+    while (ob_get_level()) { ob_end_clean(); }
+    header('Content-Type: application/zip');
+    header('Content-Disposition: attachment; filename="hotfix_' . (int)$eligible['id'] . '.zip"');
+    header('Content-Length: ' . (string)filesize((string)$eligible['package_path']));
+    readfile((string)$eligible['package_path']);
+    exit;
+}
+
+// 6b. Check if this deployment is in an active hotfix wave (exact base_version match)
+try {
+    $hotfixRow = $findEligibleHotfix($pdo, $depId, (int)$deployment['product_id'], $cleanCurrentVer);
+    if ($hotfixRow && !empty($hotfixRow['package_path']) && is_file((string)$hotfixRow['package_path'])) {
+        if ($hotfixRow['state'] === 'pending') {
+            $pdo->prepare("UPDATE central_hotfix_rollout SET state = 'delivered', delivered_at = {$nowExpr} WHERE id = ?")
+                ->execute([(int)$hotfixRow['rollout_id']]);
+        }
+
+        $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+        $host   = $_SERVER['HTTP_HOST'] ?? 'localhost';
+        $publicBaseUrl = rtrim((string)(getenv('SPECTRAOPS_PUBLIC_URL') ?: ''), '/');
+        if (empty($publicBaseUrl)) {
+            $docRoot   = str_replace('\\', '/', rtrim((string)($_SERVER['DOCUMENT_ROOT'] ?? ''), '/\\'));
+            $publicDirTmp = str_replace('\\', '/', realpath(dirname(__DIR__, 3)) ?: dirname(__DIR__, 3));
+            $subPath   = '/' . ltrim(str_replace($docRoot, '', $publicDirTmp), '/');
+            $publicBaseUrl = "{$scheme}://{$host}" . rtrim($subPath, '/');
+        }
+        $hfDownloadUrl = $publicBaseUrl . '/api/v1/updates/check.php?action=download_hotfix&hotfix_id=' . (int)$hotfixRow['id'];
+
+        $hfPayload = [
+            'update_available'         => true,
+            'update_type'              => 'hotfix',
+            'is_silent_patch'          => true,
+            'requires_manual_approval' => false,
+            'hotfix_id'                => (int)$hotfixRow['id'],
+            'base_version'             => $cleanCurrentVer,
+            'latest_version'           => $cleanCurrentVer,
+            'current_version'          => $cleanCurrentVer,
+            'changelog'                => (string)($hotfixRow['diagnosis'] ?? 'Approved security/stability hotfix.'),
+            'download_url'             => $hfDownloadUrl,
+            'checksum'                 => (string)$hotfixRow['package_sha256'],
+            'package_checksum'         => (string)$hotfixRow['package_sha256'],
+            'signature'                => (string)$hotfixRow['signature'],
+            'released_at'              => $hotfixRow['created_at'],
+        ];
+        http_response_code(200);
+        echo json_encode($hfPayload, JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+} catch (\Throwable) {}
+
 // 7. Fetch the Latest Active Release for this Product
 $publicDir = str_replace('\\', '/', realpath(dirname(__DIR__, 3)) ?: dirname(__DIR__, 3));
 $updatesDir = rtrim($publicDir, '/\\') . '/downloads/updates';
