@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace FleetHub\Hotfix;
 
+require_once dirname(__DIR__) . '/so_helpers.php';
+
 /**
  * Renders the AI hotfix page body (matching reference/hotfix.html) using so_e() and so_icon().
  */

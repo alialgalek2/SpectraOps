@@ -83,7 +83,7 @@ class DiffValidator
             $totalAdded += $added;
             $totalRemoved += $removed;
 
-            $cleanPath = ltrim(str_replace('\\', '/', $rawPath), './');
+            $cleanPath = (string)preg_replace('#^(?:\./)+#', '', str_replace('\\', '/', $rawPath));
             $normalizedFiles[] = [
                 'path' => $cleanPath,
                 'unified_diff' => $diff,
@@ -131,7 +131,7 @@ class DiffValidator
             }
         }
 
-        $lower = strtolower(ltrim($norm, './'));
+        $lower = strtolower((string)preg_replace('#^(?:\./)+#', '', $norm));
         foreach (self::FORBIDDEN_PATH_PREFIXES as $prefix) {
             if (str_starts_with($lower, $prefix) || str_contains($lower, '/' . $prefix)) {
                 return "Forbidden target path rejected: {$path}";
