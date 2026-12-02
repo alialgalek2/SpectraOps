@@ -14,12 +14,19 @@ class ProviderAiClient implements AiClient
     private string $provider;
     private string $apiKey;
     private string $model;
+    private string $groqBaseUrl;
 
     public function __construct(?string $provider = null, ?string $apiKey = null, ?string $model = null)
     {
-        $this->provider = strtolower(trim((string)($provider ?? (getenv('AI_PROVIDER') ?: 'gemini'))));
-        $this->apiKey = trim((string)($apiKey ?? (getenv('AI_API_KEY') ?: (getenv('GEMINI_API_KEY') ?: ''))));
-        $this->model = trim((string)($model ?? (getenv('AI_MODEL') ?: ($this->provider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash'))));
+        $this->provider = strtolower(trim((string)($provider ?? (getenv('AI_PROVIDER') ?: 'groq'))));
+        $this->apiKey = trim((string)($apiKey ?? (getenv('AI_API_KEY') ?: (getenv('GROQ_API_KEY') ?: (getenv('GEMINI_API_KEY') ?: '')))));
+        $defaultModel = match ($this->provider) {
+            'openai' => 'gpt-4o-mini',
+            'gemini' => 'gemini-3.8-flash',
+            default  => getenv('HOTFIX_GROQ_MODEL') ?: (getenv('DEFAULT_GROQ_MODEL') ?: 'openai/gpt-oss-120b'),
+        };
+        $this->model = trim((string)($model ?? (getenv('AI_MODEL') ?: $defaultModel)));
+        $this->groqBaseUrl = rtrim(trim((string)(getenv('GROQ_BASE_URL') ?: 'https://api.groq.com/openai/v1')), '/');
     }
 
     public function getModelName(): string
@@ -30,14 +37,39 @@ class ProviderAiClient implements AiClient
     public function generatePatch(string $prompt): array
     {
         if ($this->apiKey === '' || $this->apiKey === 'YOUR_API_KEY') {
-            throw new RuntimeException('AI_API_KEY is not configured in .env.');
+            throw new RuntimeException('GROQ_API_KEY (or AI_API_KEY) is not configured in .env.');
         }
 
         if ($this->provider === 'openai') {
             return $this->callOpenAi($prompt);
         }
+        if ($this->provider === 'gemini') {
+            return $this->callGemini($prompt);
+        }
 
-        return $this->callGemini($prompt);
+        return $this->callGroq($prompt);
+    }
+
+    private function callGroq(string $prompt): array
+    {
+        $url = $this->groqBaseUrl . '/chat/completions';
+        $body = json_encode([
+            'model' => $this->model,
+            'temperature' => 0.2,
+            'response_format' => ['type' => 'json_object'],
+            'messages' => [
+                ['role' => 'system', 'content' => 'You are an expert software engineer. Return a valid JSON object only matching the requested schema.'],
+                ['role' => 'user', 'content' => $prompt],
+            ],
+        ], JSON_UNESCAPED_SLASHES);
+
+        $resp = $this->httpPostJson($url, $body ?: '{}', [
+            'Content-Type: application/json',
+            'Authorization: Bearer ' . $this->apiKey,
+        ]);
+
+        $text = (string)($resp['choices'][0]['message']['content'] ?? '');
+        return $this->decodeStrictJson($text);
     }
 
     private function callGemini(string $prompt): array

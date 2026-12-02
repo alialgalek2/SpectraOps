@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-01T10:03:38.893Z",
+        "reason": "spectraops-design spec: InterVariable.woff2 is a required design system asset checked by verify-design.php"
+      }
+    ]
+  }
+}

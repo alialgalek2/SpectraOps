@@ -18,7 +18,7 @@ class Redactor
         if (is_string($path) && is_file($path)) {
             $this->loadEnvSecrets($path);
         }
-        foreach (['AI_API_KEY', 'GEMINI_API_KEY', 'DB_PASSWORD', 'FLEET_SECRET_KEY', 'APP_KEY', 'WEBHOOK_SECRET'] as $key) {
+        foreach (['AI_API_KEY', 'GROQ_API_KEY', 'GEMINI_API_KEY', 'DB_PASSWORD', 'FLEET_SECRET_KEY', 'APP_KEY', 'WEBHOOK_SECRET'] as $key) {
             $val = getenv($key);
             if (is_string($val) && strlen($val) >= 4) {
                 $this->envSecrets[] = $val;

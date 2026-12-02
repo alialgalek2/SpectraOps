@@ -485,6 +485,78 @@ class Database {
                 }
             } catch (\Throwable) {}
 
+            // Ensure AI Workforce tables exist (SQLite & MySQL)
+            try {
+                $aiWorkforceMigration = dirname(__DIR__) . '/database/migrations/' . ($driver === 'sqlite' ? '2026_11_phase1_ai_workforce_sqlite.sql' : '2026_11_phase1_ai_workforce.sql');
+                if (is_file($aiWorkforceMigration)) {
+                    $pdo->exec((string)file_get_contents($aiWorkforceMigration));
+                }
+                // Idempotently migrate deprecated gemini-* agents to Groq models and re-queue failed tasks
+                $pdo->exec("UPDATE ai_agents SET model = 'qwen/qwen3.8-27b' WHERE slug = 'proposal-writer' AND model LIKE 'gemini-%'");
+                $pdo->exec("UPDATE ai_agents SET model = 'openai/gpt-oss-20b' WHERE slug = 'morning-reporter' AND model LIKE 'gemini-%'");
+                $pdo->exec("UPDATE ai_agents SET model = 'openai/gpt-oss-120b' WHERE model LIKE 'gemini-%'");
+                $pdo->exec("UPDATE ai_tasks SET status = 'queued', error_message = NULL, started_at = NULL WHERE status = 'failed' AND (error_message LIKE '%gemini%' OR error_message LIKE '%RESOURCE_EXHAUSTED%')");
+
+                // Phase 2: AI CFO, Collections & Operations Pod migration
+                $phase2Migration = dirname(__DIR__) . '/database/migrations/' . ($driver === 'sqlite' ? '2026_12_phase2_ai_cfo_coo_sqlite.sql' : '2026_12_phase2_ai_cfo_coo.sql');
+                if (is_file($phase2Migration)) {
+                    $pdo->exec((string)file_get_contents($phase2Migration));
+                }
+                if ($driver === 'sqlite') {
+                    $tasksSql = (string)$pdo->query("SELECT sql FROM sqlite_master WHERE type='table' AND name='ai_tasks'")->fetchColumn();
+                    if ($tasksSql !== '' && !str_contains($tasksSql, 'social_dm')) {
+                        $pdo->exec("PRAGMA foreign_keys=OFF");
+                        $pdo->exec("CREATE TABLE ai_tasks_p34 (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            agent_id INTEGER NOT NULL,
+                            parent_task_id INTEGER NULL,
+                            trigger_source TEXT NOT NULL CHECK(trigger_source IN ('website_lead','cron_briefing','manual','agent_handoff','payment_receipt','support_ticket','quote_conversion','cron_collections','social_dm','cron_marketing','cron_delivery','qa_audit','sop_generation')),
+                            input_payload TEXT NOT NULL,
+                            output_payload TEXT NULL,
+                            status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','processing','awaiting_approval','completed','failed')),
+                            error_message TEXT NULL,
+                            started_at DATETIME NULL,
+                            completed_at DATETIME NULL,
+                            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                            FOREIGN KEY (agent_id) REFERENCES ai_agents(id) ON DELETE CASCADE,
+                            FOREIGN KEY (parent_task_id) REFERENCES ai_tasks(id) ON DELETE SET NULL
+                        )");
+                        $pdo->exec("INSERT INTO ai_tasks_p34 SELECT * FROM ai_tasks");
+                        $pdo->exec("DROP TABLE ai_tasks");
+                        $pdo->exec("ALTER TABLE ai_tasks_p34 RENAME TO ai_tasks");
+                        $pdo->exec("CREATE INDEX IF NOT EXISTS idx_ai_tasks_status_created ON ai_tasks(status, created_at)");
+                        $pdo->exec("CREATE TABLE ai_approvals_p34 (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            task_id INTEGER NOT NULL,
+                            agent_id INTEGER NOT NULL,
+                            action_type TEXT NOT NULL CHECK(action_type IN ('send_email','send_quote','refund','budget_override','publish_briefing','send_invoice','verify_payment','send_reminder','send_ticket_reply','send_followup','publish_content','launch_ad','send_project_update','approve_qa_release','publish_sop','send_onboarding')),
+                            risk_level TEXT NOT NULL DEFAULT 'medium' CHECK(risk_level IN ('low','medium','high')),
+                            recipient_info TEXT NULL,
+                            subject_summary TEXT NOT NULL,
+                            draft_content TEXT NOT NULL,
+                            edited_content TEXT NULL,
+                            decision TEXT NOT NULL DEFAULT 'pending' CHECK(decision IN ('pending','approved','rejected')),
+                            decided_by INTEGER NULL,
+                            decided_at DATETIME NULL,
+                            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                            FOREIGN KEY (task_id) REFERENCES ai_tasks(id) ON DELETE CASCADE,
+                            FOREIGN KEY (agent_id) REFERENCES ai_agents(id) ON DELETE CASCADE
+                        )");
+                        $pdo->exec("INSERT INTO ai_approvals_p34 SELECT * FROM ai_approvals");
+                        $pdo->exec("DROP TABLE ai_approvals");
+                        $pdo->exec("ALTER TABLE ai_approvals_p34 RENAME TO ai_approvals");
+                        $pdo->exec("CREATE INDEX IF NOT EXISTS idx_ai_approvals_decision ON ai_approvals(decision, created_at)");
+                        $pdo->exec("PRAGMA foreign_keys=ON");
+                    }
+                }
+
+                // Phases 3 & 4: AI CMO (Growth & Content) + AI COO (Delivery & SOPs)
+                $phase34Migration = dirname(__DIR__) . '/database/migrations/' . ($driver === 'sqlite' ? '2026_12_phase3_4_ai_cmo_coo_sqlite.sql' : '2026_12_phase3_4_ai_cmo_coo.sql');
+                if (is_file($phase34Migration)) {
+                    $pdo->exec((string)file_get_contents($phase34Migration));
+                }
+            } catch (\Throwable) {}
+
             // Ensure VendPulse product exists in central_products
             try {
                 $stmt = $pdo->prepare("SELECT id FROM central_products WHERE product_slug = 'vendpulse' OR product_code = 'VP'");

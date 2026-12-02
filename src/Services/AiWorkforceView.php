@@ -1,0 +1,915 @@
+<?php
+declare(strict_types=1);
+
+namespace FleetHub\Services;
+
+require_once dirname(__DIR__) . '/so_helpers.php';
+
+/**
+ * Renders the 4 Phase 1 AI Workforce Control Plane screens inside SpectraOps
+ * using the existing dark navy/cyan/emerald design system and so_e() escaping.
+ */
+class AiWorkforceView
+{
+    public static function renderBriefing(array $briefings, ?array $selected, string $selectedDate, bool $isAdmin, string $csrfToken): string
+    {
+        ob_start();
+        $cameIn = $selected ? (json_decode((string)$selected['what_came_in'], true) ?: []) : [];
+        $wentOut = $selected ? (json_decode((string)$selected['what_went_out'], true) ?: []) : [];
+        $needsYes = $selected ? (json_decode((string)$selected['needs_your_yes'], true) ?: []) : [];
+        ?>
+        <div class="toolbar">
+          <form method="get" action="dashboard.php" class="btn-row">
+            <input type="hidden" name="page" value="ai_briefing">
+            <label for="bf-date" class="sr-only">Briefing Date</label>
+            <select class="select" id="bf-date" name="date">
+              <?php if (empty($briefings)): ?>
+                <option value="<?= so_e($selectedDate) ?>"><?= so_e($selectedDate) ?></option>
+              <?php else: ?>
+                <?php foreach ($briefings as $bf): ?>
+                  <option value="<?= so_e($bf['briefing_date']) ?>" <?= $bf['briefing_date'] === $selectedDate ? 'selected' : '' ?>><?= so_e($bf['briefing_date']) ?></option>
+                <?php endforeach; ?>
+              <?php endif; ?>
+            </select>
+            <button type="submit" class="btn">Load date</button>
+          </form>
+          <span class="toolbar-spacer"></span>
+          <?php if ($isAdmin): ?>
+            <form method="post" action="dashboard.php?page=ai_briefing" class="inline">
+              <input type="hidden" name="action" value="ai_trigger_briefing">
+              <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+              <button type="submit" class="btn btn-primary"><?= so_icon('cpu') ?>Generate Briefing Now</button>
+            </form>
+          <?php endif; ?>
+        </div>
+
+        <div class="content">
+          <?php if (!$selected): ?>
+            <section class="panel">
+              <div class="diag">
+                <p>No executive briefing compiled for <strong><?= so_e($selectedDate) ?></strong> yet. Click <strong>Generate Briefing Now</strong> to queue the Morning Reporter agent.</p>
+              </div>
+            </section>
+          <?php else: ?>
+            <div class="grid-auto">
+              <section class="panel">
+                <div class="panel-head"><h2>What Came In</h2><span class="pill pill-ok"><?= count($cameIn) ?></span></div>
+                <div class="panel-body">
+                  <?php if (empty($cameIn)): ?>
+                    <p class="dim">No incoming items recorded.</p>
+                  <?php else: ?>
+                    <ul class="checks">
+                      <?php foreach ($cameIn as $item): ?>
+                        <li><span class="ic-ok"><?= so_icon('arrow-up-right') ?></span><span><?= so_e((string)$item) ?></span><span></span></li>
+                      <?php endforeach; ?>
+                    </ul>
+                  <?php endif; ?>
+                </div>
+              </section>
+
+              <section class="panel">
+                <div class="panel-head"><h2>What Went Out</h2><span class="pill pill-ok"><?= count($wentOut) ?></span></div>
+                <div class="panel-body">
+                  <?php if (empty($wentOut)): ?>
+                    <p class="dim">No outbound actions recorded.</p>
+                  <?php else: ?>
+                    <ul class="checks">
+                      <?php foreach ($wentOut as $item): ?>
+                        <li><span class="ic-ok"><?= so_icon('circle-check') ?></span><span><?= so_e((string)$item) ?></span><span></span></li>
+                      <?php endforeach; ?>
+                    </ul>
+                  <?php endif; ?>
+                </div>
+              </section>
+
+              <section class="panel">
+                <div class="panel-head"><h2>What Needs Your Yes</h2><a class="btn btn-sm" href="?page=ai_approvals">Open Inbox</a></div>
+                <div class="panel-body">
+                  <?php if (empty($needsYes)): ?>
+                    <p class="dim">No pending approvals.</p>
+                  <?php else: ?>
+                    <ul class="checks">
+                      <?php foreach ($needsYes as $item): ?>
+                        <li><span class="ic-warn"><?= so_icon('triangle-alert') ?></span><span><?= so_e((string)$item) ?></span><span></span></li>
+                      <?php endforeach; ?>
+                    </ul>
+                  <?php endif; ?>
+                </div>
+              </section>
+            </div>
+
+            <section class="panel">
+              <div class="panel-head"><h2>Executive Notes (<?= so_e($selected['briefing_date']) ?>)</h2></div>
+              <div class="panel-body">
+                <pre class="codeblock"><?= so_e((string)$selected['raw_markdown']) ?></pre>
+              </div>
+            </section>
+          <?php endif; ?>
+        </div>
+        <?php
+        return (string)ob_get_clean();
+    }
+
+    public static function renderApprovals(array $approvals, ?array $selected, bool $isAdmin, string $csrfToken): string
+    {
+        ob_start();
+        $active = $selected ?? ($approvals[0] ?? null);
+        ?>
+        <div class="content">
+          <?php if (empty($approvals)): ?>
+            <section class="panel">
+              <div class="diag">
+                <p>No pending AI approvals. All incoming leads and quotations have been reviewed.</p>
+              </div>
+            </section>
+          <?php else: ?>
+            <div class="hf">
+              <!-- Left Panel: Pending Queue -->
+              <section class="panel">
+                <div class="panel-head"><h2>Pending Approvals</h2><small><?= count($approvals) ?> awaiting review</small></div>
+                <ul class="rollout">
+                  <?php foreach ($approvals as $app):
+                    $isCur = $active && (int)$active['id'] === (int)$app['id'];
+                    $risk = strtolower((string)($app['risk_level'] ?? 'medium'));
+                    $rPill = $risk === 'high' ? 'pill-crit' : ($risk === 'low' ? 'pill-ok' : 'pill-warn');
+                  ?>
+                    <li style="<?= $isCur ? 'background:var(--panel-2);' : '' ?>">
+                      <span class="dot <?= $risk === 'high' ? 'dot-crit' : ($risk === 'low' ? 'dot-ok' : 'dot-warn') ?>"></span>
+                      <span>
+                        <a href="?page=ai_approvals&approval_id=<?= (int)$app['id'] ?>"><strong><?= so_e($app['subject_summary']) ?></strong></a>
+                        <span class="sub">
+                          <span class="tag"><?= so_e($app['agent_name'] ?? 'Groq') ?></span>
+                          <?= so_e($app['recipient_info'] ?? 'No recipient') ?> · <?= so_e(substr((string)$app['created_at'], 5, 11)) ?>
+                        </span>
+                      </span>
+                      <span class="pill <?= $rPill ?>"><?= so_e($risk) ?></span>
+                    </li>
+                  <?php endforeach; ?>
+                </ul>
+              </section>
+
+              <!-- Right Panel: Context + Editable Draft -->
+              <aside class="hf-side">
+                <?php if ($active):
+                  $inPayload = json_decode((string)($active['input_payload'] ?? ($active['task_payload'] ?? '{}')), true) ?: [];
+                  $outPayload = json_decode((string)($active['task_output'] ?? '{}'), true) ?: [];
+                  $draftVal = (string)($active['edited_content'] !== null && $active['edited_content'] !== '' ? $active['edited_content'] : $active['draft_content']);
+                  $actType = (string)($active['action_type'] ?? 'send_email');
+                ?>
+                  <section class="panel">
+                    <div class="panel-head">
+                      <h2><?= so_e($active['subject_summary']) ?></h2>
+                      <div class="btn-row">
+                        <?php if ($isAdmin && ($active['agent_slug'] ?? '') === 'proposal-writer' && ($active['decision'] ?? '') === 'approved'): ?>
+                          <form method="post" action="dashboard.php?page=ai_approvals&approval_id=<?= (int)$active['id'] ?>" class="inline">
+                            <input type="hidden" name="action" value="ai_convert_to_invoice">
+                            <input type="hidden" name="approval_id" value="<?= (int)$active['id'] ?>">
+                            <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                            <button type="submit" class="btn btn-sm btn-primary"><?= so_icon('file-text') ?>Convert to Invoice</button>
+                          </form>
+                        <?php endif; ?>
+                        <button type="button" class="btn btn-sm" data-rtl-toggle="#ai-draft-edit">RTL / LTR</button>
+                      </div>
+                    </div>
+                    <div class="diag">
+                      <?php if ($actType === 'verify_payment'):
+                        $sData = is_array($outPayload['structured_data'] ?? null) ? $outPayload['structured_data'] : [];
+                        $invTot = (float)($inPayload['invoice_total'] ?? 0);
+                        $invPaid = (float)($inPayload['invoice_amount_paid'] ?? 0);
+                        $invBal = max(0, $invTot - $invPaid);
+                      ?>
+                        <div class="alert <?= !empty($inPayload['is_duplicate_ref']) ? 'alert-danger' : 'alert-info' ?>" style="margin-bottom:10px;">
+                          <div>
+                            <strong>Payment Receipt Verification (<?= so_e(strtoupper((string)($inPayload['payment_channel'] ?? 'bankak'))) ?>)</strong>
+                            <div class="dim" style="margin-top:4px;">
+                              Ref: <span class="mono"><?= so_e($inPayload['transaction_ref'] ?? '—') ?></span>
+                              · Claimed: <strong><?= so_e(number_format((float)($inPayload['amount_claimed'] ?? 0), 2) . ' ' . ($inPayload['currency'] ?? 'SDG')) ?></strong>
+                              · Invoice Balance: <strong><?= so_e(number_format($invBal, 2) . ' ' . ($inPayload['invoice_currency'] ?? 'SDG')) ?></strong>
+                              <?php if (isset($sData['confidence_score'])): ?> · Confidence: <strong><?= so_e((string)$sData['confidence_score']) ?>%</strong><?php endif; ?>
+                            </div>
+                            <?php if (!empty($inPayload['is_duplicate_ref'])): ?>
+                              <div style="margin-top:4px;font-weight:600;">WARNING: Duplicate transaction reference detected!</div>
+                            <?php endif; ?>
+                          </div>
+                        </div>
+                      <?php elseif ($actType === 'send_ticket_reply'):
+                        $sData = is_array($outPayload['structured_data'] ?? null) ? $outPayload['structured_data'] : [];
+                      ?>
+                        <div class="btn-row" style="margin-bottom:10px;">
+                          <span class="tag"><?= so_e($inPayload['product'] ?? ($sData['product'] ?? 'Support')) ?></span>
+                          <?php if (!empty($sData['urgency'])): ?><span class="pill pill-warn">Urgency: <?= so_e($sData['urgency']) ?></span><?php endif; ?>
+                          <?php if (!empty($sData['category'])): ?><span class="pill"><?= so_e($sData['category']) ?></span><?php endif; ?>
+                        </div>
+                      <?php endif; ?>
+
+                      <div>
+                        <div class="section-label">Original Context</div>
+                        <dl class="kv">
+                          <dt>Customer</dt><dd><?= so_e($inPayload['name'] ?? ($inPayload['client_name'] ?? ($inPayload['sender_name'] ?? '—'))) ?></dd>
+                          <dt>Email / Phone</dt><dd class="mono"><?= so_e(($inPayload['email'] ?? ($inPayload['client_email'] ?? '')) . ' ' . ($inPayload['phone'] ?? ($inPayload['client_phone'] ?? ''))) ?></dd>
+                          <dt>Language / Source</dt><dd><?= so_e(strtoupper((string)($inPayload['language'] ?? 'en')) . ' · ' . ($active['task_source'] ?? ($inPayload['inquiry_type'] ?? 'general'))) ?></dd>
+                        </dl>
+                        <?php if (!empty($inPayload['message']) || !empty($inPayload['description'])): ?>
+                          <pre class="codeblock" style="margin-top:8px;"><?= so_e((string)($inPayload['message'] ?? $inPayload['description'])) ?></pre>
+                        <?php endif; ?>
+                      </div>
+
+                      <?php if ($isAdmin): ?>
+                        <form method="post" action="dashboard.php?page=ai_approvals&approval_id=<?= (int)$active['id'] ?>" class="stack" style="gap:10px;">
+                          <input type="hidden" name="action" value="ai_decide_approval">
+                          <input type="hidden" name="approval_id" value="<?= (int)$active['id'] ?>">
+                          <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                          <div class="field">
+                            <label for="ai-draft-edit">Editable Draft</label>
+                            <textarea class="textarea" id="ai-draft-edit" name="edited_content" rows="10"><?= so_e($draftVal) ?></textarea>
+                          </div>
+                          <div class="btn-row">
+                            <button type="submit" name="decision" value="approved" class="btn btn-primary"><?= so_icon('circle-check') ?>Approve &amp; Dispatch</button>
+                            <button type="submit" name="decision" value="rejected" class="btn btn-danger"><?= so_icon('ban') ?>Reject</button>
+                          </div>
+                        </form>
+                      <?php else: ?>
+                        <pre class="codeblock"><?= so_e($draftVal) ?></pre>
+                      <?php endif; ?>
+                    </div>
+                  </section>
+                <?php endif; ?>
+              </aside>
+            </div>
+          <?php endif; ?>
+        </div>
+        <?php
+        return (string)ob_get_clean();
+    }
+
+    public static function renderAgents(array $agents, bool $isAdmin, string $csrfToken): string
+    {
+        ob_start();
+        ?>
+        <div class="content">
+          <section class="panel">
+            <div class="panel-head"><h2>Groq Agent Roster &amp; Kill-Switch</h2><small><?= count($agents) ?> agents</small></div>
+            <div class="table-wrap">
+              <table class="table" style="min-width:820px;">
+                <thead>
+                  <tr>
+                    <th scope="col">Agent</th>
+                    <th scope="col">Dept</th>
+                    <th scope="col">Groq Model</th>
+                    <th scope="col">Heartbeat</th>
+                    <th scope="col">Daily Token Usage</th>
+                    <th scope="col">Approval</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" class="col-actions"><span class="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <?php foreach ($agents as $ag):
+                    $hb = (string)($ag['last_heartbeat_at'] ?? '');
+                    $hbAlive = $hb !== '' && (time() - strtotime($hb)) <= 120;
+                    $used = (int)($ag['today_tokens'] ?? 0);
+                    $limit = max(1, (int)$ag['daily_token_limit']);
+                    $pct = min(100, (int)round(($used / $limit) * 100));
+                    $isActive = ($ag['status'] ?? 'active') === 'active';
+                    $editJson = so_json_attr([
+                        'id'                => (int)$ag['id'],
+                        'name'              => $ag['name'],
+                        'model'             => $ag['model'],
+                        'daily_token_limit' => (int)$ag['daily_token_limit'],
+                        'requires_approval' => (int)$ag['requires_approval'],
+                        'system_prompt'     => $ag['system_prompt'],
+                    ]);
+                  ?>
+                    <tr>
+                      <td>
+                        <div class="cell-main">
+                          <strong><?= so_e($ag['name']) ?></strong>
+                          <span class="cell-sub"><?= so_e($ag['role_description']) ?></span>
+                        </div>
+                      </td>
+                      <td><span class="tag"><?= so_e($ag['department']) ?></span></td>
+                      <td class="mono"><?= so_e($ag['model']) ?></td>
+                      <td>
+                        <span class="dot <?= $hbAlive ? 'dot-ok' : 'dot-dead' ?>"></span>
+                        <span class="dim"><?= $hb !== '' ? so_e(substr($hb, 11, 8)) : 'Offline' ?></span>
+                      </td>
+                      <td style="min-width:160px;">
+                        <div class="meter-head" style="font-size:11px;"><span><?= so_fmt_int($used) ?> / <?= so_fmt_int($limit) ?></span><span><?= $pct ?>%</span></div>
+                        <div class="meter"><i class="<?= $pct >= 90 ? 'is-crit' : ($pct >= 70 ? 'is-warn' : '') ?>" style="--v:<?= $pct ?>%"></i></div>
+                      </td>
+                      <td><span class="pill <?= !empty($ag['requires_approval']) ? 'pill-warn' : 'pill-ok' ?>"><?= !empty($ag['requires_approval']) ? 'Required' : 'Auto' ?></span></td>
+                      <td><span class="pill <?= $isActive ? 'pill-ok' : 'pill-dead' ?>"><?= so_e($ag['status']) ?></span></td>
+                      <td class="col-actions">
+                        <?php if ($isAdmin): ?>
+                          <div class="row-actions" style="opacity:1;">
+                            <form method="post" action="dashboard.php?page=ai_agents" class="inline">
+                              <input type="hidden" name="action" value="ai_toggle_agent">
+                              <input type="hidden" name="agent_id" value="<?= (int)$ag['id'] ?>">
+                              <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                              <button type="submit" class="btn btn-sm <?= $isActive ? 'btn-danger' : 'btn-primary' ?>"><?= $isActive ? 'Pause' : 'Activate' ?></button>
+                            </form>
+                            <button type="button" class="btn btn-sm" data-ai-agent-edit="<?= $editJson ?>">Edit</button>
+                          </div>
+                        <?php endif; ?>
+                      </td>
+                    </tr>
+                  <?php endforeach; ?>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+        <?php
+        return (string)ob_get_clean();
+    }
+
+    public static function renderKnowledge(array $entries, string $catFilter, string $langFilter, bool $isAdmin, string $csrfToken): string
+    {
+        ob_start();
+        $cats = ['pricing', 'product_catalog', 'sop', 'brand_voice', 'payment_methods', 'compliance'];
+        $langs = ['en', 'ar', 'both'];
+        ?>
+        <div class="toolbar">
+          <form method="get" action="dashboard.php" class="btn-row">
+            <input type="hidden" name="page" value="ai_knowledge">
+            <select class="select" name="category">
+              <option value="">All categories</option>
+              <?php foreach ($cats as $c): ?>
+                <option value="<?= so_e($c) ?>" <?= $catFilter === $c ? 'selected' : '' ?>><?= so_e($c) ?></option>
+              <?php endforeach; ?>
+            </select>
+            <select class="select" name="lang">
+              <option value="">All languages</option>
+              <?php foreach ($langs as $l): ?>
+                <option value="<?= so_e($l) ?>" <?= $langFilter === $l ? 'selected' : '' ?>><?= so_e(strtoupper($l)) ?></option>
+              <?php endforeach; ?>
+            </select>
+            <button type="submit" class="btn">Filter</button>
+          </form>
+          <span class="toolbar-spacer"></span>
+          <?php if ($isAdmin): ?>
+            <button type="button" class="btn btn-primary" data-open="#dlg-ai-kb"><?= so_icon('plus') ?>Add Knowledge Entry</button>
+          <?php endif; ?>
+        </div>
+
+        <div class="content">
+          <section class="panel">
+            <div class="panel-head"><h2>Company Knowledge Base</h2><small><?= count($entries) ?> entries</small></div>
+            <div class="table-wrap">
+              <table class="table" style="min-width:740px;">
+                <thead>
+                  <tr>
+                    <th scope="col">Title</th>
+                    <th scope="col">Category</th>
+                    <th scope="col">Lang</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" class="col-actions"><span class="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <?php if (empty($entries)): ?>
+                    <tr><td colspan="5" class="dim" style="text-align:center; padding:24px;">No knowledge base entries found.</td></tr>
+                  <?php else: ?>
+                    <?php foreach ($entries as $kb):
+                      $kbJson = so_json_attr([
+                          'id'       => (int)$kb['id'],
+                          'category' => $kb['category'],
+                          'title'    => $kb['title'],
+                          'content'  => $kb['content'],
+                          'lang'     => $kb['lang'],
+                      ]);
+                    ?>
+                      <tr>
+                        <td>
+                          <div class="cell-main">
+                            <strong><?= so_e($kb['title']) ?></strong>
+                            <span class="cell-sub truncate" style="max-width:460px;"><?= so_e(substr((string)$kb['content'], 0, 140)) ?></span>
+                          </div>
+                        </td>
+                        <td><span class="tag"><?= so_e($kb['category']) ?></span></td>
+                        <td class="mono"><?= so_e(strtoupper((string)$kb['lang'])) ?></td>
+                        <td><span class="pill <?= !empty($kb['is_active']) ? 'pill-ok' : 'pill-dead' ?>"><?= !empty($kb['is_active']) ? 'active' : 'disabled' ?></span></td>
+                        <td class="col-actions">
+                          <?php if ($isAdmin): ?>
+                            <div class="row-actions" style="opacity:1;">
+                              <button type="button" class="btn btn-sm" data-ai-kb-edit="<?= $kbJson ?>">Edit</button>
+                              <form method="post" action="dashboard.php?page=ai_knowledge" class="inline">
+                                <input type="hidden" name="action" value="ai_toggle_kb">
+                                <input type="hidden" name="kb_id" value="<?= (int)$kb['id'] ?>">
+                                <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                                <button type="submit" class="btn btn-sm btn-ghost"><?= !empty($kb['is_active']) ? 'Disable' : 'Enable' ?></button>
+                              </form>
+                              <form method="post" action="dashboard.php?page=ai_knowledge" class="inline">
+                                <input type="hidden" name="action" value="ai_delete_kb">
+                                <input type="hidden" name="kb_id" value="<?= (int)$kb['id'] ?>">
+                                <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                                <button type="submit" class="btn btn-sm btn-danger" data-confirm="Delete this knowledge entry?">Delete</button>
+                              </form>
+                            </div>
+                          <?php endif; ?>
+                        </td>
+                      </tr>
+                    <?php endforeach; ?>
+                  <?php endif; ?>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+        <?php
+        return (string)ob_get_clean();
+    }
+
+    public static function renderFinance(array $invoices, array $receipts, array $kpis, bool $isAdmin, string $csrfToken): string
+    {
+        ob_start();
+        $pendingRcpt = (int)($kpis['pending_receipts'] ?? 0);
+        $overdueCnt  = (int)($kpis['overdue_count'] ?? 0);
+        $activeInv   = (int)($kpis['active_invoices'] ?? count($invoices));
+        ?>
+        <section class="strip" aria-label="Finance summary">
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot dot-accent"></span>Open Receivables (SDG)</span>
+            <div class="strip-value"><?= so_e(number_format((float)($kpis['open_sdg'] ?? 0), 0)) ?></div>
+            <div class="strip-sub"><?= $activeInv ?> active · USD $<?= so_e(number_format((float)($kpis['open_usd'] ?? 0), 2)) ?></div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot <?= $pendingRcpt > 0 ? 'dot-warn' : 'dot-ok' ?>"></span>Pending Receipts</span>
+            <div class="strip-value <?= $pendingRcpt > 0 ? 'is-warn' : 'is-ok' ?>"><?= $pendingRcpt ?></div>
+            <div class="strip-sub">Bankak · Fawry · OCash queue</div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot <?= $overdueCnt > 0 ? 'dot-crit' : 'dot-ok' ?>"></span>Overdue Invoices</span>
+            <div class="strip-value <?= $overdueCnt > 0 ? 'is-crit' : 'is-ok' ?>"><?= $overdueCnt ?></div>
+            <div class="strip-sub">Day-7 / Day-14 reminders active</div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot dot-ok"></span>Collected (Month)</span>
+            <div class="strip-value is-ok"><?= so_e(number_format((float)($kpis['collected_sdg'] ?? 0), 0)) ?></div>
+            <div class="strip-sub">Verified · USD $<?= so_e(number_format((float)($kpis['collected_usd'] ?? 0), 2)) ?></div>
+          </div>
+        </section>
+
+        <?php if ($isAdmin): ?>
+          <div class="toolbar">
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary" data-open="#dlg-ai-invoice"><?= so_icon('plus') ?>New Invoice</button>
+              <button type="button" class="btn" data-open="#dlg-ai-receipt"><?= so_icon('credit-card') ?>Log Payment Receipt</button>
+            </div>
+            <div class="toolbar-spacer"></div>
+            <form method="post" action="dashboard.php?page=ai_finance" class="inline">
+              <input type="hidden" name="action" value="ai_run_collections_sweep">
+              <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+              <button type="submit" class="btn"><?= so_icon('sparkles') ?>Run Collections Sweep</button>
+            </form>
+          </div>
+        <?php endif; ?>
+
+        <div class="content">
+          <section class="panel">
+            <div class="panel-head"><h2>Invoices Ledger</h2><small><?= count($invoices) ?> invoices</small></div>
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Invoice #</th>
+                    <th scope="col">Client</th>
+                    <th scope="col">Channel</th>
+                    <th scope="col" class="num">Total / Paid</th>
+                    <th scope="col">Due Date</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" class="col-actions"><span class="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <?php if (empty($invoices)): ?>
+                    <tr class="state-row">
+                      <td colspan="7">
+                        <strong>No invoices recorded yet</strong>
+                        Convert an approved quote or create a new invoice to start billing.
+                        <?php if ($isAdmin): ?>
+                          <div style="margin-top:10px;"><button type="button" class="btn btn-primary btn-sm" data-open="#dlg-ai-invoice"><?= so_icon('plus') ?>New Invoice</button></div>
+                        <?php endif; ?>
+                      </td>
+                    </tr>
+                  <?php else: ?>
+                    <?php foreach ($invoices as $inv):
+                      $st = (string)($inv['status'] ?? 'draft');
+                      $stPill = match ($st) {
+                          'paid'                   => 'pill-ok',
+                          'overdue', 'disputed'    => 'pill-crit',
+                          'partially_paid', 'sent' => 'pill-warn',
+                          default                  => 'pill-dead',
+                      };
+                      $rowCls = $st === 'overdue' ? 'row-crit' : ($st === 'partially_paid' ? 'row-warn' : '');
+                      $bal = max(0, (float)$inv['total_amount'] - (float)$inv['amount_paid']);
+                    ?>
+                      <tr class="<?= $rowCls ?>">
+                        <td class="mono"><strong><?= so_e($inv['invoice_number']) ?></strong></td>
+                        <td>
+                          <div class="cell-main">
+                            <strong><?= so_e($inv['client_name']) ?></strong>
+                            <span class="cell-sub"><?= so_e($inv['client_email'] ?? ($inv['client_phone'] ?? '—')) ?></span>
+                          </div>
+                        </td>
+                        <td><span class="tag"><?= so_e(strtoupper((string)$inv['payment_channel'])) ?></span></td>
+                        <td class="num mono">
+                          <?= so_e(number_format((float)$inv['total_amount'], 2) . ' ' . $inv['currency']) ?>
+                          <div class="cell-sub">Paid: <?= so_e(number_format((float)$inv['amount_paid'], 2)) ?></div>
+                        </td>
+                        <td class="mono"><?= so_e($inv['due_date']) ?></td>
+                        <td><span class="pill <?= $stPill ?>"><?= so_e(ucfirst(str_replace('_', ' ', $st))) ?></span></td>
+                        <td class="col-actions">
+                          <?php if ($isAdmin && $st !== 'paid'): ?>
+                            <div class="row-actions">
+                              <button type="button" class="btn btn-sm" data-ai-receipt-open="<?= (int)$inv['id'] ?>" data-ai-receipt-amount="<?= so_e((string)$bal) ?>" data-ai-receipt-currency="<?= so_e($inv['currency']) ?>">Log Receipt</button>
+                              <form method="post" action="dashboard.php?page=ai_finance" class="inline">
+                                <input type="hidden" name="action" value="ai_trigger_invoice_reminder">
+                                <input type="hidden" name="invoice_id" value="<?= (int)$inv['id'] ?>">
+                                <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                                <button type="submit" class="btn btn-sm btn-ghost">Remind</button>
+                              </form>
+                            </div>
+                          <?php endif; ?>
+                        </td>
+                      </tr>
+                    <?php endforeach; ?>
+                  <?php endif; ?>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head"><h2>Bankak / Fawry / OCash Payment Receipts</h2><small><?= count($receipts) ?> receipts</small></div>
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Ref #</th>
+                    <th scope="col">Channel</th>
+                    <th scope="col">Sender / Invoice</th>
+                    <th scope="col" class="num">Amount Claimed</th>
+                    <th scope="col">Match Confidence</th>
+                    <th scope="col">Flags</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" class="col-actions"><span class="sr-only">Review</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <?php if (empty($receipts)): ?>
+                    <tr class="state-row">
+                      <td colspan="8"><strong>No payment receipts submitted</strong>Submitted Bankak, Fawry, OCash, and cash receipts appear here for reconciliation.</td>
+                    </tr>
+                  <?php else: ?>
+                    <?php foreach ($receipts as $rc):
+                      $vs = (string)($rc['verification_status'] ?? 'pending');
+                      $vsPill = match ($vs) {
+                          'matched'              => 'pill-ok',
+                          'flagged', 'rejected'  => 'pill-crit',
+                          default                => 'pill-warn',
+                      };
+                      $flags = json_decode((string)($rc['anomaly_flags'] ?? '[]'), true) ?: [];
+                      $conf  = $rc['confidence_score'] !== null ? (int)round((float)$rc['confidence_score']) : null;
+                    ?>
+                      <tr class="<?= $vs === 'flagged' ? 'row-crit' : '' ?>">
+                        <td class="mono"><strong><?= so_e($rc['transaction_ref']) ?></strong></td>
+                        <td><span class="tag"><?= so_e(strtoupper((string)$rc['payment_channel'])) ?></span></td>
+                        <td>
+                          <div class="cell-main">
+                            <strong><?= so_e($rc['sender_name'] ?? '—') ?></strong>
+                            <span class="cell-sub"><?= so_e($rc['invoice_number'] ?? 'Unlinked') ?></span>
+                          </div>
+                        </td>
+                        <td class="num mono"><?= so_e(number_format((float)$rc['amount_claimed'], 2) . ' ' . $rc['currency']) ?></td>
+                        <td style="min-width:130px;">
+                          <?php if ($conf !== null): ?>
+                            <div class="meter-head"><span class="num"><?= $conf ?>%</span></div>
+                            <div class="meter"><i class="<?= $conf < 60 ? 'is-crit' : ($conf < 85 ? 'is-warn' : '') ?>" style="--v:<?= min(100, max(0, $conf)) ?>%"></i></div>
+                          <?php else: ?>
+                            <span class="is-muted">—</span>
+                          <?php endif; ?>
+                        </td>
+                        <td>
+                          <?php if (!empty($flags)): ?>
+                            <?php foreach ($flags as $fl): ?>
+                              <span class="pill pill-crit"><?= so_e((string)$fl) ?></span>
+                            <?php endforeach; ?>
+                          <?php else: ?>
+                            <span class="pill pill-ok">Clean</span>
+                          <?php endif; ?>
+                        </td>
+                        <td><span class="pill <?= $vsPill ?>"><?= so_e(ucfirst($vs)) ?></span></td>
+                        <td class="col-actions">
+                          <a href="dashboard.php?page=ai_approvals" class="btn btn-sm">Review</a>
+                        </td>
+                      </tr>
+                    <?php endforeach; ?>
+                  <?php endif; ?>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+        <?php
+        return (string)ob_get_clean();
+    }
+
+    public static function renderGrowth(array $calendar, array $leads, array $kpis, bool $isAdmin, string $csrfToken): string
+    {
+        ob_start();
+        $awaiting = (int)($kpis['awaiting_signoff'] ?? 0);
+        $hotLeads = (int)($kpis['handed_off_leads'] ?? 0);
+        ?>
+        <section class="strip" aria-label="Growth and content summary">
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot dot-dead"></span>Content Pipeline</span>
+            <div class="strip-value"><?= (int)($kpis['drafted_content'] ?? 0) ?></div>
+            <div class="strip-sub">Blog &amp; social calendar</div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot dot-accent"></span>Awaiting Sign-Off</span>
+            <div class="strip-value is-info"><?= $awaiting ?></div>
+            <div class="strip-sub">Ready in Approvals inbox</div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot dot-warn"></span>Captured Leads</span>
+            <div class="strip-value"><?= (int)($kpis['total_leads'] ?? 0) ?></div>
+            <div class="strip-sub">WhatsApp · FB · IG · Web</div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot dot-ok"></span>Hot Handoffs (CRO)</span>
+            <div class="strip-value is-ok"><?= $hotLeads ?></div>
+            <div class="strip-sub">Auto-routed to sales</div>
+          </div>
+        </section>
+
+        <?php if ($isAdmin): ?>
+          <div class="toolbar">
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary" data-open="#dlg-ai-content"><?= so_icon('plus') ?>New Content / Ad</button>
+              <button type="button" class="btn" data-open="#dlg-ai-social-lead"><?= so_icon('sparkles') ?>Simulate DM Lead</button>
+            </div>
+            <div class="toolbar-spacer"></div>
+            <form method="post" action="dashboard.php?page=ai_growth" class="inline">
+              <input type="hidden" name="action" value="ai_run_marketing_sweep">
+              <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+              <button type="submit" class="btn"><?= so_icon('sparkles') ?>Generate Weekly Plan</button>
+            </form>
+          </div>
+        <?php endif; ?>
+
+        <div class="content">
+          <section class="panel">
+            <div class="panel-head"><h2>Bilingual Content &amp; Ad Calendar</h2><small><?= count($calendar) ?> items</small></div>
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Date</th>
+                    <th scope="col">Channel</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Topic &amp; Keywords</th>
+                    <th scope="col">Lang</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" class="col-actions"><span class="sr-only">Review</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <?php if (empty($calendar)): ?>
+                    <tr class="state-row">
+                      <td colspan="7"><strong>No content planned yet</strong>Generate a weekly plan or create a new content/ad request.</td>
+                    </tr>
+                  <?php else: ?>
+                    <?php foreach ($calendar as $c):
+                      $cst = (string)($c['status'] ?? 'planned');
+                      $cPill = match ($cst) {
+                          'approved', 'published'        => 'pill-ok',
+                          'awaiting_approval', 'drafted' => 'pill-warn',
+                          'rejected'                     => 'pill-crit',
+                          default                        => 'pill-dead',
+                      };
+                      $langBadge = strtoupper((string)$c['language']) === 'BOTH' ? 'AR+EN' : strtoupper((string)$c['language']);
+                    ?>
+                      <tr>
+                        <td class="mono"><?= so_e($c['scheduled_date']) ?></td>
+                        <td><span class="tag"><?= so_e($c['channel']) ?></span></td>
+                        <td><?= so_e(str_replace('_', ' ', $c['content_type'])) ?></td>
+                        <td title="<?= so_e($c['topic_title']) ?>">
+                          <div class="cell-main">
+                            <strong class="truncate" style="max-width:340px;"><?= so_e($c['topic_title']) ?></strong>
+                            <span class="cell-sub truncate" style="max-width:340px;"><?= so_e($c['seo_keywords'] ?? $c['campaign_name']) ?></span>
+                          </div>
+                        </td>
+                        <td><span class="tag mono"><?= so_e($langBadge) ?></span></td>
+                        <td><span class="pill <?= $cPill ?>"><?= so_e(ucfirst(str_replace('_', ' ', $cst))) ?></span></td>
+                        <td class="col-actions">
+                          <?php if (!empty($c['approval_id'])): ?>
+                            <a href="dashboard.php?page=ai_approvals&approval_id=<?= (int)$c['approval_id'] ?>" class="btn btn-sm">Review</a>
+                          <?php endif; ?>
+                        </td>
+                      </tr>
+                    <?php endforeach; ?>
+                  <?php endif; ?>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head"><h2>Captured Social &amp; DM Leads</h2><small><?= count($leads) ?> leads</small></div>
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Lead</th>
+                    <th scope="col">Source</th>
+                    <th scope="col">Product Interest</th>
+                    <th scope="col">Intent</th>
+                    <th scope="col">CRO Handoff</th>
+                    <th scope="col">Received</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <?php if (empty($leads)): ?>
+                    <tr class="state-row">
+                      <td colspan="6"><strong>No social or DM leads captured</strong>Incoming WhatsApp, Facebook, Instagram, and landing leads appear here.</td>
+                    </tr>
+                  <?php else: ?>
+                    <?php foreach ($leads as $ml):
+                      $int = (string)($ml['intent_score'] ?? 'medium');
+                      $iPill = $int === 'high' ? 'pill-ok' : ($int === 'low' ? 'pill-dead' : 'pill-info');
+                    ?>
+                      <tr>
+                        <td>
+                          <div class="cell-main">
+                            <strong><?= so_e($ml['lead_name']) ?></strong>
+                            <span class="cell-sub"><?= so_e($ml['external_handle'] ?: ($ml['phone'] ?: ($ml['email'] ?: '—'))) ?></span>
+                          </div>
+                        </td>
+                        <td><span class="tag"><?= so_e(str_replace('_', ' ', $ml['source_channel'])) ?></span></td>
+                        <td><?= so_e($ml['interested_product'] ?? 'Pending triage') ?></td>
+                        <td><span class="pill <?= $iPill ?>"><?= so_e(ucfirst($int)) ?></span></td>
+                        <td class="mono">
+                          <?php if (!empty($ml['handed_off_task_id'])): ?>
+                            <a href="dashboard.php?page=ai_approvals">Task #<?= (int)$ml['handed_off_task_id'] ?></a>
+                          <?php else: ?>
+                            <span class="is-muted">Queued</span>
+                          <?php endif; ?>
+                        </td>
+                        <td class="mono"><?= so_e(substr((string)$ml['created_at'], 0, 16)) ?></td>
+                      </tr>
+                    <?php endforeach; ?>
+                  <?php endif; ?>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+        <?php
+        return (string)ob_get_clean();
+    }
+
+    public static function renderDelivery(array $projects, array $kpis, bool $isAdmin, string $csrfToken, array $sops = []): string
+    {
+        ob_start();
+        $qaPending = (int)($kpis['pending_qa'] ?? 0);
+        $stalled   = (int)($kpis['stalled_projects'] ?? 0);
+        ?>
+        <section class="strip" aria-label="Delivery and SOPs summary">
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot dot-accent"></span>Active Rollouts</span>
+            <div class="strip-value is-info"><?= (int)($kpis['active_projects'] ?? 0) ?></div>
+            <div class="strip-sub">Onboarding &amp; configuration</div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot <?= $qaPending > 0 ? 'dot-warn' : 'dot-ok' ?>"></span>QA Audit Queue</span>
+            <div class="strip-value <?= $qaPending > 0 ? 'is-warn' : 'is-ok' ?>"><?= $qaPending ?></div>
+            <div class="strip-sub">Pre-release checklist</div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot <?= $stalled > 0 ? 'dot-crit' : 'dot-ok' ?>"></span>Stalled Projects</span>
+            <div class="strip-value <?= $stalled > 0 ? 'is-crit' : 'is-ok' ?>"><?= $stalled ?></div>
+            <div class="strip-sub">&gt;48h without check-in</div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot dot-ok"></span>Published SOPs</span>
+            <div class="strip-value is-ok"><?= (int)($kpis['published_sops'] ?? count($sops)) ?></div>
+            <div class="strip-sub">Live in agent memory</div>
+          </div>
+        </section>
+
+        <?php if ($isAdmin): ?>
+          <div class="toolbar">
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary" data-open="#dlg-ai-project"><?= so_icon('plus') ?>New Client Rollout</button>
+              <button type="button" class="btn" data-open="#dlg-ai-sop"><?= so_icon('book-open') ?>Draft SOP from Notes</button>
+            </div>
+            <div class="toolbar-spacer"></div>
+            <form method="post" action="dashboard.php?page=ai_delivery" class="inline">
+              <input type="hidden" name="action" value="ai_run_delivery_sweep">
+              <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+              <button type="submit" class="btn"><?= so_icon('sparkles') ?>Run Delivery Check</button>
+            </form>
+          </div>
+        <?php endif; ?>
+
+        <div class="content">
+          <section class="panel">
+            <div class="panel-head"><h2>Client Software Deployments</h2><small><?= count($projects) ?> projects</small></div>
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Project Code</th>
+                    <th scope="col">Client</th>
+                    <th scope="col">Product</th>
+                    <th scope="col">Stage</th>
+                    <th scope="col">QA Status</th>
+                    <th scope="col">Target Go-Live</th>
+                    <th scope="col" class="col-actions"><span class="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <?php if (empty($projects)): ?>
+                    <tr class="state-row">
+                      <td colspan="7"><strong>No client rollouts yet</strong>Create a new client deployment to generate onboarding kits and track QA.</td>
+                    </tr>
+                  <?php else: ?>
+                    <?php foreach ($projects as $pr):
+                      $stg = (string)($pr['stage'] ?? 'onboarding');
+                      $stgPill = $stg === 'live' ? 'pill-ok' : ($stg === 'stalled' ? 'pill-crit' : 'pill-warn');
+                      $qa = (string)($pr['qa_status'] ?? 'pending');
+                      $qaPill = $qa === 'passed' ? 'pill-ok' : ($qa === 'failed' ? 'pill-crit' : 'pill-warn');
+                    ?>
+                      <tr class="<?= ($stg === 'stalled' || $qa === 'failed') ? 'row-crit' : '' ?>">
+                        <td class="mono"><strong><?= so_e($pr['project_code']) ?></strong></td>
+                        <td>
+                          <div class="cell-main">
+                            <strong><?= so_e($pr['client_name']) ?></strong>
+                            <span class="cell-sub"><?= so_e($pr['client_email'] ?? ($pr['client_phone'] ?? '—')) ?></span>
+                          </div>
+                        </td>
+                        <td><span class="tag"><?= so_e($pr['product_name']) ?></span></td>
+                        <td><span class="pill <?= $stgPill ?>"><?= so_e(ucfirst(str_replace('_', ' ', $stg))) ?></span></td>
+                        <td><span class="pill <?= $qaPill ?>"><?= so_e(ucfirst($qa)) ?></span></td>
+                        <td class="mono"><?= so_e($pr['target_golive_date']) ?></td>
+                        <td class="col-actions">
+                          <?php if ($isAdmin): ?>
+                            <form method="post" action="dashboard.php?page=ai_delivery" class="inline">
+                              <input type="hidden" name="action" value="ai_run_project_qa">
+                              <input type="hidden" name="project_id" value="<?= (int)$pr['id'] ?>">
+                              <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                              <button type="submit" class="btn btn-sm">Run QA Audit</button>
+                            </form>
+                          <?php endif; ?>
+                        </td>
+                      </tr>
+                    <?php endforeach; ?>
+                  <?php endif; ?>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Recent SOPs &amp; Knowledge Base Entries</h2>
+              <a href="dashboard.php?page=ai_knowledge" class="btn btn-sm btn-ghost">View Knowledge Base</a>
+            </div>
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Title</th>
+                    <th scope="col">Language</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Updated</th>
+                    <th scope="col" class="col-actions"><span class="sr-only">Open</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <?php if (empty($sops)): ?>
+                    <tr class="state-row">
+                      <td colspan="5"><strong>No published SOPs yet</strong>Draft an SOP from technical notes and approve it to publish into agent memory.</td>
+                    </tr>
+                  <?php else: ?>
+                    <?php foreach ($sops as $sp): ?>
+                      <tr>
+                        <td><strong><?= so_e($sp['title']) ?></strong></td>
+                        <td><span class="tag mono"><?= so_e(strtoupper((string)$sp['lang'])) ?></span></td>
+                        <td><span class="pill pill-ok">Active</span></td>
+                        <td class="mono"><?= so_e(substr((string)($sp['updated_at'] ?? ''), 0, 16)) ?></td>
+                        <td class="col-actions"><a href="dashboard.php?page=ai_knowledge&cat=sop" class="btn btn-sm">Open</a></td>
+                      </tr>
+                    <?php endforeach; ?>
+                  <?php endif; ?>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+        <?php
+        return (string)ob_get_clean();
+    }
+}

@@ -212,7 +212,80 @@
       return;
     }
     var openEl = t.closest('[data-open]');
-    if (openEl) { e.preventDefault(); SO.open(openEl.getAttribute('data-open')); return; }
+    if (openEl) {
+      e.preventDefault();
+      var targetSel = openEl.getAttribute('data-open');
+      if (targetSel === '#dlg-ai-kb') {
+        var kbId = document.getElementById('ai-kb-id');
+        var kbTitle = document.getElementById('ai-kb-title');
+        var kbContent = document.getElementById('ai-kb-content');
+        var kbModalTitle = document.getElementById('ai-kb-modal-title');
+        if (kbId) kbId.value = '0';
+        if (kbTitle) kbTitle.value = '';
+        if (kbContent) kbContent.value = '';
+        if (kbModalTitle) kbModalTitle.textContent = 'Add Knowledge Entry';
+      }
+      SO.open(targetSel);
+      return;
+    }
+    var rtlBtn = t.closest('[data-rtl-toggle]');
+    if (rtlBtn) {
+      e.preventDefault();
+      var rtlTarget = document.querySelector(rtlBtn.getAttribute('data-rtl-toggle'));
+      if (rtlTarget) {
+        var nextDir = rtlTarget.getAttribute('dir') === 'rtl' ? 'ltr' : 'rtl';
+        rtlTarget.setAttribute('dir', nextDir);
+        rtlBtn.setAttribute('aria-pressed', nextDir === 'rtl' ? 'true' : 'false');
+      }
+      return;
+    }
+    var agEdit = t.closest('[data-ai-agent-edit]');
+    if (agEdit) {
+      e.preventDefault();
+      try {
+        var ag = JSON.parse(agEdit.getAttribute('data-ai-agent-edit') || '{}');
+        var setVal = function (id, v) { var el = document.getElementById(id); if (el) el.value = v; };
+        setVal('ai-agent-id', ag.id || '');
+        setVal('ai-agent-model', ag.model || 'openai/gpt-oss-120b');
+        var modelSel = document.getElementById('ai-agent-model');
+        if (modelSel && !modelSel.value) modelSel.value = 'openai/gpt-oss-120b';
+        setVal('ai-agent-limit', ag.daily_token_limit || 50000);
+        setVal('ai-agent-prompt', ag.system_prompt || '');
+        var chk = document.getElementById('ai-agent-approval');
+        if (chk) chk.checked = !!Number(ag.requires_approval);
+        var hdr = document.getElementById('ai-agent-title');
+        if (hdr) hdr.textContent = 'Edit Agent: ' + (ag.name || '');
+        SO.open('#dlg-ai-agent');
+      } catch (err) { console.error('SpectraOps: bad data-ai-agent-edit JSON', err); }
+      return;
+    }
+    var kbEdit = t.closest('[data-ai-kb-edit]');
+    if (kbEdit) {
+      e.preventDefault();
+      try {
+        var kb = JSON.parse(kbEdit.getAttribute('data-ai-kb-edit') || '{}');
+        var setKb = function (id, v) { var el = document.getElementById(id); if (el) el.value = v; };
+        setKb('ai-kb-id', kb.id || '0');
+        setKb('ai-kb-category', kb.category || 'company');
+        setKb('ai-kb-lang', kb.lang || 'en');
+        setKb('ai-kb-title', kb.title || '');
+        setKb('ai-kb-content', kb.content || '');
+        var kbHdr = document.getElementById('ai-kb-modal-title');
+        if (kbHdr) kbHdr.textContent = 'Edit Knowledge Entry';
+        SO.open('#dlg-ai-kb');
+      } catch (err) { console.error('SpectraOps: bad data-ai-kb-edit JSON', err); }
+      return;
+    }
+    var rcptBtn = t.closest('[data-ai-receipt-open]');
+    if (rcptBtn) {
+      e.preventDefault();
+      var setR = function (id, v) { var el = document.getElementById(id); if (el) el.value = v; };
+      setR('ai-rcpt-invoice', rcptBtn.getAttribute('data-ai-receipt-open') || '');
+      setR('ai-rcpt-amount', rcptBtn.getAttribute('data-ai-receipt-amount') || '');
+      setR('ai-rcpt-currency', rcptBtn.getAttribute('data-ai-receipt-currency') || 'SDG');
+      SO.open('#dlg-ai-receipt');
+      return;
+    }
     var depEl = t.closest('[data-dep-open]');
     if (depEl) {
       e.preventDefault();

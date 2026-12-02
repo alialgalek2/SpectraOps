@@ -272,8 +272,8 @@ if ($originalSource === false || trim($originalSource) === '') {
 }
 
 // 6. Step B: Gemini 2.5 / 3.8 Flash Diagnostic & Patch Synthesis
-$apiKey = getenv('GEMINI_API_KEY') ?: '';
-$model = getenv('GEMINI_MODEL') ?: 'gemini-3.8-flash';
+$apiKey = getenv('GROQ_API_KEY') ?: (getenv('GEMINI_API_KEY') ?: '');
+$model = getenv('HOTFIX_GROQ_MODEL') ?: (getenv('DEFAULT_GROQ_MODEL') ?: 'openai/gpt-oss-120b');
 $updatesDir = dirname(__DIR__) . '/public/downloads/updates';
 if (!is_dir($updatesDir)) {
     @mkdir($updatesDir, 0755, true);

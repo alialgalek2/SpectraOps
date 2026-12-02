@@ -12,6 +12,8 @@ require_once dirname(__DIR__) . '/src/Services/VendPulseLicenseService.php';
 require_once dirname(__DIR__) . '/src/Services/QuickLinkService.php';
 require_once dirname(__DIR__) . '/src/Hotfix/HotfixService.php';
 require_once dirname(__DIR__) . '/src/Hotfix/HotfixView.php';
+require_once dirname(__DIR__) . '/src/Services/AiWorkforceService.php';
+require_once dirname(__DIR__) . '/src/Services/AiWorkforceView.php';
 if (file_exists(dirname(__DIR__) . '/services/GeminiHotfixAgent.php')) {
     require_once dirname(__DIR__) . '/services/GeminiHotfixAgent.php';
 } elseif (file_exists(dirname(__DIR__) . '/src/Services/GeminiHotfixAgent.php')) {
@@ -24,6 +26,8 @@ use FleetHub\RateLimiter;
 use FleetHub\Services\QuickLinkService;
 use FleetHub\Hotfix\HotfixService;
 use FleetHub\Hotfix\HotfixView;
+use FleetHub\Services\AiWorkforceService;
+use FleetHub\Services\AiWorkforceView;
 use App\Services\LicenseManager;
 use App\Services\VendPulseLicenseService;
 use App\Services\GeminiHotfixAgent;
@@ -208,9 +212,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && !$isAdmi
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ai_diagnose') {
     header('Content-Type: application/json');
     $errorId = (int)($_POST['error_id'] ?? 0);
-    $apiKey = getenv('GEMINI_API_KEY') ?: ($_ENV['GEMINI_API_KEY'] ?? '');
+    $apiKey = getenv('GROQ_API_KEY') ?: ($_ENV['GROQ_API_KEY'] ?? (getenv('GEMINI_API_KEY') ?: ($_ENV['GEMINI_API_KEY'] ?? '')));
     if (empty($apiKey) || $apiKey === 'YOUR_API_KEY') {
-        echo json_encode(['success' => false, 'error' => 'GEMINI_API_KEY is not configured or empty. Please set a valid API key in .env.']);
+        echo json_encode(['success' => false, 'error' => 'GROQ_API_KEY is not configured or empty. Please set a valid API key in .env.']);
         exit;
     }
 
@@ -245,7 +249,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ai_di
         }
         $updatesOutputDir = $stagingDir;
 
-        $model = getenv('GEMINI_MODEL') ?: 'gemini-3.8-flash';
+        $model = getenv('HOTFIX_GROQ_MODEL') ?: (getenv('DEFAULT_GROQ_MODEL') ?: 'openai/gpt-oss-120b');
         $agent = new GeminiHotfixAgent(
             $apiKey,
             $codebasesRoot,
@@ -1344,6 +1348,157 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
     exit;
 }
 
+// Action: AI Workforce control-plane actions
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['ai_trigger_briefing', 'ai_decide_approval', 'ai_toggle_agent', 'ai_save_agent', 'ai_save_kb', 'ai_toggle_kb', 'ai_delete_kb', 'ai_convert_to_invoice', 'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder', 'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop'], true)) {
+    $aiAction = (string)$_POST['action'];
+    $uRole = strtolower((string)($_SESSION['fleet_user_role'] ?? 'viewer'));
+    $uid = (int)($_SESSION['fleet_user_id'] ?? 0);
+    $redirectPage = match ($aiAction) {
+        'ai_trigger_briefing' => 'ai_briefing',
+        'ai_decide_approval', 'ai_convert_to_invoice' => 'ai_approvals',
+        'ai_toggle_agent', 'ai_save_agent' => 'ai_agents',
+        'ai_save_kb', 'ai_toggle_kb', 'ai_delete_kb' => 'ai_knowledge',
+        'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder' => 'ai_finance',
+        'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead' => 'ai_growth',
+        'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop' => 'ai_delivery',
+        default => 'ai_briefing',
+    };
+    if ($uRole !== 'admin') {
+        $_SESSION['flash_feedback'] = ['msg' => 'Administrator role required for AI Workforce changes.', 'type' => 'danger'];
+        header('Location: dashboard.php?page=' . $redirectPage);
+        exit;
+    }
+
+    $aiSvc = new AiWorkforceService($pdo);
+    try {
+        if ($aiAction === 'ai_trigger_briefing') {
+            $taskId = $aiSvc->triggerBriefing('manual');
+            $_SESSION['flash_feedback'] = ['msg' => "Morning briefing task #{$taskId} queued for the Groq worker.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_decide_approval') {
+            $apId = (int)($_POST['approval_id'] ?? 0);
+            $decision = (string)($_POST['decision'] ?? '');
+            $editedContent = isset($_POST['edited_content']) ? (string)$_POST['edited_content'] : null;
+            $res = $aiSvc->decideApproval($apId, $decision, $editedContent, $uid);
+            $disp = !empty($res['dispatch']) ? ' (' . ($res['dispatch']['channel'] ?? 'logged') . ')' : '';
+            $_SESSION['flash_feedback'] = ['msg' => "Approval #{$apId} marked {$res['decision']}{$disp}.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_toggle_agent') {
+            $agId = (int)($_POST['agent_id'] ?? 0);
+            $res = $aiSvc->toggleAgent($agId);
+            $_SESSION['flash_feedback'] = ['msg' => "Agent status updated to {$res['status']}.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_save_agent') {
+            $agId = (int)($_POST['agent_id'] ?? 0);
+            $model = trim((string)($_POST['model'] ?? 'openai/gpt-oss-120b'));
+            $limit = max(1000, (int)($_POST['daily_token_limit'] ?? 50000));
+            $reqAppr = !empty($_POST['requires_approval']) ? 1 : 0;
+            $prompt = trim((string)($_POST['system_prompt'] ?? ''));
+            $nowExpr = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+            $stmt = $pdo->prepare("UPDATE ai_agents SET model = ?, daily_token_limit = ?, requires_approval = ?, system_prompt = ?, updated_at = {$nowExpr} WHERE id = ?");
+            $stmt->execute([$model, $limit, $reqAppr, $prompt, $agId]);
+            $_SESSION['flash_feedback'] = ['msg' => 'Agent configuration saved.', 'type' => 'success'];
+        } elseif ($aiAction === 'ai_save_kb') {
+            $kbId = (int)($_POST['kb_id'] ?? 0);
+            $cat = (string)($_POST['category'] ?? 'company');
+            if (!in_array($cat, ['company', 'product', 'pricing', 'policy', 'faq'], true)) $cat = 'company';
+            $lang = (string)($_POST['lang'] ?? 'en');
+            if (!in_array($lang, ['en', 'ar', 'both'], true)) $lang = 'en';
+            $title = trim((string)($_POST['title'] ?? ''));
+            $content = trim((string)($_POST['content'] ?? ''));
+            if ($title === '' || $content === '') {
+                throw new \InvalidArgumentException('Title and content are required.');
+            }
+            $nowExpr = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+            if ($kbId > 0) {
+                $pdo->prepare("UPDATE ai_knowledge_base SET category = ?, lang = ?, title = ?, content = ?, updated_at = {$nowExpr} WHERE id = ?")
+                    ->execute([$cat, $lang, $title, $content, $kbId]);
+                $_SESSION['flash_feedback'] = ['msg' => 'Knowledge entry updated.', 'type' => 'success'];
+            } else {
+                $pdo->prepare("INSERT INTO ai_knowledge_base (category, title, content, lang, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, 1, {$nowExpr}, {$nowExpr})")
+                    ->execute([$cat, $title, $content, $lang]);
+                $_SESSION['flash_feedback'] = ['msg' => 'Knowledge entry added.', 'type' => 'success'];
+            }
+        } elseif ($aiAction === 'ai_toggle_kb') {
+            $kbId = (int)($_POST['kb_id'] ?? 0);
+            $nowExpr = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+            $pdo->prepare("UPDATE ai_knowledge_base SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END, updated_at = {$nowExpr} WHERE id = ?")
+                ->execute([$kbId]);
+            $_SESSION['flash_feedback'] = ['msg' => 'Knowledge entry status toggled.', 'type' => 'success'];
+        } elseif ($aiAction === 'ai_delete_kb') {
+            $kbId = (int)($_POST['kb_id'] ?? 0);
+            $pdo->prepare("DELETE FROM ai_knowledge_base WHERE id = ?")->execute([$kbId]);
+            $_SESSION['flash_feedback'] = ['msg' => 'Knowledge entry deleted.', 'type' => 'info'];
+        } elseif ($aiAction === 'ai_convert_to_invoice') {
+            $apId = (int)($_POST['approval_id'] ?? 0);
+            $res = $aiSvc->convertApprovalToInvoice($apId);
+            $_SESSION['flash_feedback'] = ['msg' => "Invoicer task #{$res['task_id']} queued from quote #{$apId}.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_create_invoice') {
+            $res = $aiSvc->createManualInvoice($_POST);
+            $msg = !empty($res['invoice_number'])
+                ? "Draft invoice {$res['invoice_number']} created."
+                : "Invoicer task #{$res['task_id']} queued for Groq worker.";
+            $_SESSION['flash_feedback'] = ['msg' => $msg, 'type' => 'success'];
+        } elseif ($aiAction === 'ai_record_receipt') {
+            $res = $aiSvc->submitPaymentReceipt($_POST);
+            $dupNote = !empty($res['is_duplicate_ref']) ? ' (Duplicate transaction ref flagged!)' : '';
+            $_SESSION['flash_feedback'] = ['msg' => "Receipt #{$res['receipt_id']} logged & queued for Payment Matcher{$dupNote}.", 'type' => !empty($res['is_duplicate_ref']) ? 'danger' : 'success'];
+        } elseif ($aiAction === 'ai_run_collections_sweep') {
+            $res = $aiSvc->runCollectionsSweep();
+            $_SESSION['flash_feedback'] = ['msg' => "Sweep queued {$res['reminders_queued']} payment reminder(s) and {$res['followups_queued']} quote follow-up(s).", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_trigger_invoice_reminder') {
+            $invId = (int)($_POST['invoice_id'] ?? 0);
+            $inv = $pdo->prepare("SELECT * FROM ai_invoices WHERE id = ? LIMIT 1");
+            $inv->execute([$invId]);
+            $row = $inv->fetch(PDO::FETCH_ASSOC);
+            if ($row) {
+                $remAgentId = (int)$pdo->query("SELECT id FROM ai_agents WHERE slug = 'payment-reminder' LIMIT 1")->fetchColumn();
+                if ($remAgentId > 0) {
+                    $nowExpr = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+                    $payload = [
+                        'invoice_id'      => (int)$row['id'],
+                        'invoice_number'  => $row['invoice_number'],
+                        'client_name'     => $row['client_name'],
+                        'client_email'    => $row['client_email'],
+                        'client_phone'    => $row['client_phone'],
+                        'language'        => $row['language'],
+                        'currency'        => $row['currency'],
+                        'balance_due'     => round((float)$row['total_amount'] - (float)$row['amount_paid'], 2),
+                        'due_date'        => $row['due_date'],
+                        'payment_channel' => $row['payment_channel'],
+                        'reminder_stage'  => ((int)$row['last_reminder_stage'] < 7) ? 7 : 14,
+                    ];
+                    $pdo->prepare("INSERT INTO ai_tasks (agent_id, parent_task_id, trigger_source, input_payload, status, created_at) VALUES (?, NULL, 'manual', ?, 'queued', {$nowExpr})")
+                        ->execute([$remAgentId, json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
+                    $_SESSION['flash_feedback'] = ['msg' => "Payment reminder queued for {$row['invoice_number']}.", 'type' => 'success'];
+                }
+            }
+        } elseif ($aiAction === 'ai_create_content') {
+            $res = $aiSvc->createContentRequest($_POST);
+            $_SESSION['flash_feedback'] = ['msg' => "Content task #{$res['task_id']} queued for {$res['agent_slug']}.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_run_marketing_sweep') {
+            $res = $aiSvc->runMarketingSweep();
+            $_SESSION['flash_feedback'] = ['msg' => "Weekly trend research & content plan queued (Task #{$res['task_id']}).", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_simulate_social_lead') {
+            $res = $aiSvc->submitSocialLead($_POST);
+            $_SESSION['flash_feedback'] = ['msg' => "Social/DM lead #{$res['marketing_lead_id']} captured & queued for Lead Capture.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_create_project') {
+            $res = $aiSvc->createDeliveryProject($_POST);
+            $_SESSION['flash_feedback'] = ['msg' => "Project {$res['project_code']} created & onboarding queued.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_run_project_qa') {
+            $res = $aiSvc->runProjectQa((int)($_POST['project_id'] ?? 0));
+            $_SESSION['flash_feedback'] = ['msg' => "Pre-delivery QA audit queued (Task #{$res['task_id']}).", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_run_delivery_sweep') {
+            $res = $aiSvc->runDeliverySweep();
+            $_SESSION['flash_feedback'] = ['msg' => "Delivery sweep queued {$res['projects_queued']} project check-in(s).", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_generate_sop') {
+            $res = $aiSvc->generateSop($_POST);
+            $_SESSION['flash_feedback'] = ['msg' => "SOP drafting queued (Task #{$res['task_id']}).", 'type' => 'success'];
+        }
+    } catch (\Throwable $e) {
+        $_SESSION['flash_feedback'] = ['msg' => $e->getMessage(), 'type' => 'danger'];
+    }
+    header('Location: dashboard.php?page=' . $redirectPage);
+    exit;
+}
+
 // Action: Update Support Ticket Status (Converted from GET to POST for CSRF safety) (H1)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'resolve_ticket') {
     $ticketId = (int)($_POST['ticket_id'] ?? 0);
@@ -2106,6 +2261,155 @@ try {
     }
 }
 
+$pendingAiApprovalsCount = 0;
+$pendingAiReceiptsCount = 0;
+$pendingAiContentCount = 0;
+$activeAiProjectsCount = 0;
+$aiBriefings = [];
+$aiSelectedBriefing = null;
+$aiSelectedDate = '';
+$aiApprovals = [];
+$aiSelectedApproval = null;
+$aiAgents = [];
+$aiKnowledge = [];
+$aiInvoices = [];
+$aiReceipts = [];
+$aiFinanceKpis = [];
+$aiContentCalendar = [];
+$aiMarketingLeads = [];
+$aiGrowthKpis = [];
+$aiDeliveryProjects = [];
+$aiDeliveryKpis = [];
+$aiCatFilter = trim((string)($_GET['cat'] ?? 'all'));
+$aiLangFilter = trim((string)($_GET['lang'] ?? 'all'));
+try {
+    $pendingAiApprovalsCount = (int)$pdo->query("SELECT COUNT(*) FROM ai_approvals WHERE decision = 'pending'")->fetchColumn();
+    try {
+        $pendingAiReceiptsCount = (int)$pdo->query("SELECT COUNT(*) FROM ai_payment_receipts WHERE verification_status IN ('pending', 'flagged')")->fetchColumn();
+    } catch (\Throwable) {}
+    try {
+        $pendingAiContentCount = (int)$pdo->query("SELECT COUNT(*) FROM ai_content_calendar WHERE status IN ('drafted', 'awaiting_approval')")->fetchColumn();
+        $activeAiProjectsCount = (int)$pdo->query("SELECT COUNT(*) FROM ai_delivery_projects WHERE stage IN ('onboarding', 'configuration', 'qa_audit', 'training', 'stalled')")->fetchColumn();
+    } catch (\Throwable) {}
+    if ($activePage === 'ai_briefing') {
+        $aiBriefings = $pdo->query("SELECT * FROM ai_briefings ORDER BY briefing_date DESC LIMIT 30")->fetchAll(PDO::FETCH_ASSOC);
+        $aiSelectedDate = trim((string)($_GET['date'] ?? ''));
+        if ($aiSelectedDate !== '') {
+            foreach ($aiBriefings as $b) {
+                if (($b['briefing_date'] ?? '') === $aiSelectedDate) {
+                    $aiSelectedBriefing = $b;
+                    break;
+                }
+            }
+        }
+        if (!$aiSelectedBriefing && !empty($aiBriefings)) {
+            $aiSelectedBriefing = $aiBriefings[0];
+            $aiSelectedDate = (string)($aiSelectedBriefing['briefing_date'] ?? '');
+        }
+    } elseif ($activePage === 'ai_approvals') {
+        $aiApprovals = $pdo->query("
+            SELECT ap.*, ag.name AS agent_name, ag.slug AS agent_slug, t.trigger_source AS task_source, t.input_payload AS input_payload, t.output_payload AS task_output
+            FROM ai_approvals ap
+            JOIN ai_agents ag ON ap.agent_id = ag.id
+            JOIN ai_tasks t ON ap.task_id = t.id
+            ORDER BY CASE WHEN ap.decision = 'pending' THEN 0 ELSE 1 END, ap.id DESC
+            LIMIT 100
+        ")->fetchAll(PDO::FETCH_ASSOC);
+        $reqApId = (int)($_GET['approval_id'] ?? ($_GET['id'] ?? 0));
+        if ($reqApId > 0) {
+            foreach ($aiApprovals as $ap) {
+                if ((int)$ap['id'] === $reqApId) {
+                    $aiSelectedApproval = $ap;
+                    break;
+                }
+            }
+        }
+        if (!$aiSelectedApproval && !empty($aiApprovals)) {
+            $aiSelectedApproval = $aiApprovals[0];
+        }
+    } elseif ($activePage === 'ai_agents') {
+        $aiSvc = new AiWorkforceService($pdo);
+        $aiAgents = $pdo->query("SELECT * FROM ai_agents ORDER BY department ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($aiAgents as &$agRow) {
+            $agRow['today_tokens'] = $aiSvc->getTodayAgentTokens((int)$agRow['id']);
+        }
+        unset($agRow);
+    } elseif ($activePage === 'ai_knowledge') {
+        $sqlKb = "SELECT * FROM ai_knowledge_base WHERE 1=1";
+        $paramsKb = [];
+        if ($aiCatFilter !== '' && $aiCatFilter !== 'all') {
+            $sqlKb .= " AND category = ?";
+            $paramsKb[] = $aiCatFilter;
+        }
+        if ($aiLangFilter !== '' && $aiLangFilter !== 'all') {
+            $sqlKb .= " AND lang = ?";
+            $paramsKb[] = $aiLangFilter;
+        }
+        $sqlKb .= " ORDER BY is_active DESC, id DESC";
+        $stKb = $pdo->prepare($sqlKb);
+        $stKb->execute($paramsKb);
+        $aiKnowledge = $stKb->fetchAll(PDO::FETCH_ASSOC);
+    } elseif ($activePage === 'ai_finance') {
+        $aiInvoices = $pdo->query("SELECT * FROM ai_invoices ORDER BY id DESC LIMIT 100")->fetchAll(PDO::FETCH_ASSOC);
+        $aiReceipts = $pdo->query("
+            SELECT r.*, i.invoice_number
+            FROM ai_payment_receipts r
+            LEFT JOIN ai_invoices i ON r.invoice_id = i.id
+            ORDER BY r.id DESC LIMIT 100
+        ")->fetchAll(PDO::FETCH_ASSOC);
+        $openSdg = 0.0;
+        $openUsd = 0.0;
+        $overdueCount = 0;
+        $collSdg = 0.0;
+        $collUsd = 0.0;
+        $thisMonth = gmdate('Y-m');
+        foreach ($aiInvoices as $inv) {
+            $bal = max(0.0, (float)$inv['total_amount'] - (float)$inv['amount_paid']);
+            if (in_array($inv['status'], ['sent', 'partially_paid', 'overdue'], true)) {
+                if ($inv['currency'] === 'USD') $openUsd += $bal;
+                else $openSdg += $bal;
+            }
+            if ($inv['status'] === 'overdue' || ($inv['status'] !== 'paid' && ($inv['due_date'] ?? '') < gmdate('Y-m-d'))) {
+                $overdueCount++;
+            }
+            if (str_starts_with((string)($inv['updated_at'] ?? $inv['created_at']), $thisMonth)) {
+                if ($inv['currency'] === 'USD') $collUsd += (float)$inv['amount_paid'];
+                else $collSdg += (float)$inv['amount_paid'];
+            }
+        }
+        $aiFinanceKpis = [
+            'open_sdg'         => $openSdg,
+            'open_usd'         => $openUsd,
+            'active_invoices'  => count(array_filter($aiInvoices, fn($i) => ($i['status'] ?? '') !== 'paid')),
+            'pending_receipts' => $pendingAiReceiptsCount,
+            'overdue_count'    => $overdueCount,
+            'collected_sdg'    => $collSdg,
+            'collected_usd'    => $collUsd,
+        ];
+    } elseif ($activePage === 'ai_growth') {
+        $aiContentCalendar = $pdo->query("SELECT * FROM ai_content_calendar ORDER BY scheduled_date DESC, id DESC LIMIT 100")->fetchAll(PDO::FETCH_ASSOC);
+        $aiMarketingLeads = $pdo->query("SELECT * FROM ai_marketing_leads ORDER BY id DESC LIMIT 100")->fetchAll(PDO::FETCH_ASSOC);
+        $aiGrowthKpis = [
+            'drafted_content'  => (int)$pdo->query("SELECT COUNT(*) FROM ai_content_calendar WHERE status IN ('planned', 'drafted')")->fetchColumn(),
+            'awaiting_signoff' => (int)$pdo->query("SELECT COUNT(*) FROM ai_content_calendar WHERE status = 'awaiting_approval'")->fetchColumn(),
+            'approved_content' => (int)$pdo->query("SELECT COUNT(*) FROM ai_content_calendar WHERE status IN ('approved', 'published')")->fetchColumn(),
+            'total_leads'      => count($aiMarketingLeads),
+            'handed_off_leads' => (int)$pdo->query("SELECT COUNT(*) FROM ai_marketing_leads WHERE status = 'handed_off' AND intent_score = 'high'")->fetchColumn(),
+        ];
+    } elseif ($activePage === 'ai_delivery') {
+        $aiDeliveryProjects = $pdo->query("SELECT * FROM ai_delivery_projects ORDER BY id DESC LIMIT 100")->fetchAll(PDO::FETCH_ASSOC);
+        $aiSops = $pdo->query("SELECT id, title, lang, is_active, updated_at FROM ai_knowledge_base WHERE category = 'sop' AND is_active = 1 ORDER BY id DESC LIMIT 20")->fetchAll(PDO::FETCH_ASSOC);
+        $aiDeliveryKpis = [
+            'active_projects'  => (int)$pdo->query("SELECT COUNT(*) FROM ai_delivery_projects WHERE stage IN ('onboarding', 'configuration', 'qa_audit', 'training')")->fetchColumn(),
+            'pending_qa'       => (int)$pdo->query("SELECT COUNT(*) FROM ai_delivery_projects WHERE qa_status IN ('pending', 'failed')")->fetchColumn(),
+            'stalled_projects' => (int)$pdo->query("SELECT COUNT(*) FROM ai_delivery_projects WHERE stage = 'stalled'")->fetchColumn(),
+            'published_sops'   => count($aiSops),
+        ];
+    }
+} catch (\Throwable $e) {
+    // AI Workforce tables may not exist in older fixtures
+}
+
 // Filter deployments for table view if status filter active
 $filteredDeployments = $deployments;
 if ($filterStatus !== 'all') {
@@ -2149,6 +2453,14 @@ if ($filterStatus !== 'all') {
 <a class="rail-link" href="?page=releases" <?= so_current($activePage, 'releases', 'updates') ?> title="Releases"><span class="rail-link-main"><?= so_icon('package') ?><span class="rail-label">Releases</span></span><span class="count"><?= count($releases) ?></span></a>
 <a class="rail-link" href="?page=hotfix" <?= so_current($activePage, 'hotfix') ?> title="AI hotfix"><span class="rail-link-main"><?= so_icon('cpu') ?><span class="rail-label">AI hotfix</span></span><span class="count <?= $needsReviewHotfixCount > 0 ? 'count-warn' : '' ?>"><?= (int)$needsReviewHotfixCount ?></span></a>
 <a class="rail-link" href="?page=products" <?= so_current($activePage, 'products') ?> title="Products"><span class="rail-link-main"><?= so_icon('package') ?><span class="rail-label">Products</span></span><span class="count"><?= count($products) ?></span></a>
+<div class="rail-group">AI Workforce</div>
+<a class="rail-link" href="?page=ai_briefing" <?= so_current($activePage, 'ai_briefing') ?> title="Briefing"><span class="rail-link-main"><?= so_icon('sparkles') ?><span class="rail-label">Briefing</span></span></a>
+<a class="rail-link" href="?page=ai_approvals" <?= so_current($activePage, 'ai_approvals') ?> title="Approvals"><span class="rail-link-main"><?= so_icon('check-circle') ?><span class="rail-label">Approvals</span></span><span class="count <?= $pendingAiApprovalsCount > 0 ? 'count-warn' : '' ?>"><?= (int)$pendingAiApprovalsCount ?></span></a>
+<a class="rail-link" href="?page=ai_agents" <?= so_current($activePage, 'ai_agents') ?> title="Agents"><span class="rail-link-main"><?= so_icon('bot') ?><span class="rail-label">Agents</span></span></a>
+<a class="rail-link" href="?page=ai_knowledge" <?= so_current($activePage, 'ai_knowledge') ?> title="Knowledge"><span class="rail-link-main"><?= so_icon('book-open') ?><span class="rail-label">Knowledge</span></span></a>
+<a class="rail-link" href="?page=ai_finance" <?= so_current($activePage, 'ai_finance') ?> title="Finance &amp; Ledger"><span class="rail-link-main"><?= so_icon('credit-card') ?><span class="rail-label">Finance &amp; Ledger</span></span><span class="count <?= $pendingAiReceiptsCount > 0 ? 'count-warn' : '' ?>"><?= (int)$pendingAiReceiptsCount ?></span></a>
+<a class="rail-link" href="?page=ai_growth" <?= so_current($activePage, 'ai_growth') ?> title="Growth &amp; Content"><span class="rail-link-main"><?= so_icon('sparkles') ?><span class="rail-label">Growth &amp; Content</span></span><span class="count <?= $pendingAiContentCount > 0 ? 'count-warn' : '' ?>"><?= (int)$pendingAiContentCount ?></span></a>
+<a class="rail-link" href="?page=ai_delivery" <?= so_current($activePage, 'ai_delivery') ?> title="Delivery &amp; SOPs"><span class="rail-link-main"><?= so_icon('package') ?><span class="rail-label">Delivery &amp; SOPs</span></span><span class="count"><?= (int)$activeAiProjectsCount ?></span></a>
 <div class="rail-group">Licensing</div>
 <a class="rail-link" href="?page=licenses" <?= so_current($activePage, 'licenses') ?> title="Licenses"><span class="rail-link-main"><?= so_icon('key-round') ?><span class="rail-label">Licenses</span></span><span class="count"><?= count($licensesList) + (int)($vpStats['total'] ?? 0) ?></span></a>
 <a class="rail-link" href="?page=orders" <?= so_current($activePage, 'orders') ?> title="Orders"><span class="rail-link-main"><?= so_icon('hard-drive') ?><span class="rail-label">Orders</span></span><span class="count"><?= (int)$ordersCount ?></span></a>
@@ -2190,6 +2502,20 @@ if ($filterStatus !== 'all') {
       <h1>Orders</h1><p>Store purchase fulfillment and automated customer provisioning.</p>
     <?php elseif ($activePage === 'users'): ?>
       <h1>Users</h1><p>People who can sign in to this console.</p>
+    <?php elseif ($activePage === 'ai_briefing'): ?>
+      <h1>Morning Briefing</h1><p>Daily executive summary from the Groq CEO reporter.</p>
+    <?php elseif ($activePage === 'ai_approvals'): ?>
+      <h1>AI Approvals</h1><p>Review, edit, and approve AI-drafted customer replies and quotes.</p>
+    <?php elseif ($activePage === 'ai_agents'): ?>
+      <h1>AI Agents</h1><p>Manage Groq models, token budgets, prompts, and worker status.</p>
+    <?php elseif ($activePage === 'ai_knowledge'): ?>
+      <h1>Knowledge Base</h1><p>Company facts, pricing, and policies grounding every AI draft.</p>
+    <?php elseif ($activePage === 'ai_finance'): ?>
+      <h1>Finance &amp; Ledger</h1><p>Invoices, Sudanese payment reconciliation (Bankak, Fawry, OCash), and collections.</p>
+    <?php elseif ($activePage === 'ai_growth'): ?>
+      <h1>Growth &amp; Content</h1><p>Bilingual content calendar, ad campaigns, and social/DM lead capture.</p>
+    <?php elseif ($activePage === 'ai_delivery'): ?>
+      <h1>Delivery &amp; SOPs</h1><p>Client software rollouts, pre-delivery QA audits, onboarding, and SOP knowledge base.</p>
     <?php else: ?>
       <h1><?= so_e(ucfirst($activePage)) ?></h1><p>SpectraOps Central Operations</p>
     <?php endif; ?>
@@ -2207,6 +2533,14 @@ if ($filterStatus !== 'all') {
       <button type="button" class="btn btn-primary" data-open="#dlg-publish"><?= so_icon('upload') ?>Publish release</button>
     <?php elseif ($activePage === 'hotfix'): ?>
       <a class="btn" href="?page=errors"><?= so_icon('bug') ?>Pick another incident</a>
+    <?php elseif ($activePage === 'ai_briefing' && $isAdmin): ?>
+      <form method="post" action="dashboard.php?page=ai_briefing" class="inline">
+        <input type="hidden" name="action" value="ai_trigger_briefing">
+        <input type="hidden" name="csrf_token" value="<?= so_e((string)($_SESSION['csrf_token'] ?? '')) ?>">
+        <button type="submit" class="btn btn-primary"><?= so_icon('sparkles') ?>Generate Briefing Now</button>
+      </form>
+    <?php elseif ($activePage === 'ai_knowledge' && $isAdmin): ?>
+      <button type="button" class="btn btn-primary" data-open="#dlg-ai-kb"><?= so_icon('plus') ?>Add Knowledge Entry</button>
     <?php elseif ($activePage === 'products'): ?>
       <button type="button" class="btn btn-primary" data-open="#dlg-product"><?= so_icon('plus') ?>New product</button>
     <?php elseif ($activePage === 'licenses'): ?>
@@ -2845,6 +3179,34 @@ if ($filterStatus !== 'all') {
 <?php elseif ($activePage === 'hotfix'): ?>
 <!-- ================= VIEW: AI HOTFIX ================= -->
 <?= HotfixView::renderPage($hotfixQueue, $selectedHotfix, $selectedRollout, $hotfixPlan, $isAdmin, (string)($_SESSION['csrf_token'] ?? ''), $hotfixLoadError) ?>
+
+<?php elseif ($activePage === 'ai_briefing'): ?>
+<!-- ================= VIEW: AI BRIEFING ================= -->
+<?= AiWorkforceView::renderBriefing($aiBriefings, $aiSelectedBriefing, $aiSelectedDate, $isAdmin, (string)($_SESSION['csrf_token'] ?? '')) ?>
+
+<?php elseif ($activePage === 'ai_approvals'): ?>
+<!-- ================= VIEW: AI APPROVALS ================= -->
+<?= AiWorkforceView::renderApprovals($aiApprovals, $aiSelectedApproval, $isAdmin, (string)($_SESSION['csrf_token'] ?? '')) ?>
+
+<?php elseif ($activePage === 'ai_agents'): ?>
+<!-- ================= VIEW: AI AGENTS ================= -->
+<?= AiWorkforceView::renderAgents($aiAgents, $isAdmin, (string)($_SESSION['csrf_token'] ?? '')) ?>
+
+<?php elseif ($activePage === 'ai_knowledge'): ?>
+<!-- ================= VIEW: AI KNOWLEDGE BASE ================= -->
+<?= AiWorkforceView::renderKnowledge($aiKnowledge, $aiCatFilter, $aiLangFilter, $isAdmin, (string)($_SESSION['csrf_token'] ?? '')) ?>
+
+<?php elseif ($activePage === 'ai_finance'): ?>
+<!-- ================= VIEW: AI FINANCE & LEDGER ================= -->
+<?= AiWorkforceView::renderFinance($aiInvoices, $aiReceipts, $aiFinanceKpis, $isAdmin, (string)($_SESSION['csrf_token'] ?? '')) ?>
+
+<?php elseif ($activePage === 'ai_growth'): ?>
+<!-- ================= VIEW: AI GROWTH & CONTENT ================= -->
+<?= AiWorkforceView::renderGrowth($aiContentCalendar, $aiMarketingLeads, $aiGrowthKpis, $isAdmin, (string)($_SESSION['csrf_token'] ?? '')) ?>
+
+<?php elseif ($activePage === 'ai_delivery'): ?>
+<!-- ================= VIEW: AI DELIVERY & SOPS ================= -->
+<?= AiWorkforceView::renderDelivery($aiDeliveryProjects, $aiDeliveryKpis, $isAdmin, (string)($_SESSION['csrf_token'] ?? ''), $aiSops ?? []) ?>
 
 <?php elseif ($activePage === 'licenses'): ?>
 <!-- ================= VIEW: LICENSES ================= -->
@@ -3508,6 +3870,434 @@ if ($filterStatus !== 'all') {
   </div>
 </div>
 <?php endif; ?>
+
+<div class="overlay" id="dlg-ai-agent" aria-hidden="true">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ai-agent-title">
+    <div class="overlay-head">
+      <div><h2 id="ai-agent-title">Edit AI Agent</h2></div>
+      <button type="button" class="btn btn-icon btn-sm" data-close aria-label="Close"><?= so_icon('x') ?></button>
+    </div>
+    <div class="overlay-body">
+      <form id="dlg-ai-agent-f" method="post" action="dashboard.php?page=ai_agents">
+        <input type="hidden" name="action" value="ai_save_agent">
+        <input type="hidden" name="agent_id" id="ai-agent-id" value="">
+        <input type="hidden" name="csrf_token" value="<?= so_e((string)($_SESSION['csrf_token'] ?? '')) ?>">
+        <div class="field-row">
+          <div class="field">
+            <label for="ai-agent-model">Groq Model</label>
+            <select class="select" id="ai-agent-model" name="model">
+              <option value="openai/gpt-oss-120b" selected>OpenAI GPT-OSS 120B (Default — Fast Reasoning &amp; Replies)</option>
+              <option value="qwen/qwen3.8-27b">Qwen 3.8 27B (Bilingual Arabic/English &amp; Proposals)</option>
+              <option value="openai/gpt-oss-20b">OpenAI GPT-OSS 20B (Ultra-Fast Summaries &amp; Briefings)</option>
+              <option value="llama-3.3-70b-versatile">Llama 3.3 70B Versatile</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ai-agent-limit">Daily Token Cap</label>
+            <input class="input mono" type="number" min="1000" step="1000" id="ai-agent-limit" name="daily_token_limit" value="50000" required>
+          </div>
+        </div>
+        <div class="field" style="margin-top:12px;">
+          <label class="inline" style="gap:8px; cursor:pointer;">
+            <input type="checkbox" id="ai-agent-approval" name="requires_approval" value="1">
+            <span>Require human approval before outbound dispatch</span>
+          </label>
+        </div>
+        <div class="field" style="margin-top:12px;">
+          <label for="ai-agent-prompt">System Prompt</label>
+          <textarea class="textarea" id="ai-agent-prompt" name="system_prompt" rows="7" required></textarea>
+        </div>
+      </form>
+    </div>
+    <div class="overlay-foot">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" form="dlg-ai-agent-f" class="btn btn-primary">Save Agent</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="dlg-ai-kb" aria-hidden="true">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ai-kb-modal-title">
+    <div class="overlay-head">
+      <div><h2 id="ai-kb-modal-title">Add Knowledge Entry</h2></div>
+      <button type="button" class="btn btn-icon btn-sm" data-close aria-label="Close"><?= so_icon('x') ?></button>
+    </div>
+    <div class="overlay-body">
+      <form id="dlg-ai-kb-f" method="post" action="dashboard.php?page=ai_knowledge">
+        <input type="hidden" name="action" value="ai_save_kb">
+        <input type="hidden" name="kb_id" id="ai-kb-id" value="0">
+        <input type="hidden" name="csrf_token" value="<?= so_e((string)($_SESSION['csrf_token'] ?? '')) ?>">
+        <div class="field-row">
+          <div class="field">
+            <label for="ai-kb-category">Category</label>
+            <select class="select" id="ai-kb-category" name="category">
+              <option value="company">company</option>
+              <option value="product">product</option>
+              <option value="pricing">pricing</option>
+              <option value="policy">policy</option>
+              <option value="faq">faq</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ai-kb-lang">Language</label>
+            <select class="select" id="ai-kb-lang" name="lang">
+              <option value="en">EN</option>
+              <option value="ar">AR</option>
+              <option value="both">BOTH</option>
+            </select>
+          </div>
+        </div>
+        <div class="field" style="margin-top:12px;">
+          <label for="ai-kb-title">Title</label>
+          <input class="input" type="text" id="ai-kb-title" name="title" required>
+        </div>
+        <div class="field" style="margin-top:12px;">
+          <label for="ai-kb-content">Content</label>
+          <textarea class="textarea" id="ai-kb-content" name="content" rows="6" required></textarea>
+        </div>
+      </form>
+    </div>
+    <div class="overlay-foot">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" form="dlg-ai-kb-f" class="btn btn-primary">Save Entry</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="dlg-ai-invoice" aria-hidden="true">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ai-inv-title">
+    <div class="overlay-head">
+      <div><h2 id="ai-inv-title">New Invoice</h2></div>
+      <button type="button" class="btn btn-icon btn-sm" data-close aria-label="Close"><?= so_icon('x') ?></button>
+    </div>
+    <div class="overlay-body">
+      <form id="dlg-ai-invoice-f" method="post" action="dashboard.php?page=ai_finance">
+        <input type="hidden" name="action" value="ai_create_invoice">
+        <input type="hidden" name="csrf_token" value="<?= so_e((string)($_SESSION['csrf_token'] ?? '')) ?>">
+        <div class="field-row">
+          <div class="field">
+            <label for="ai-inv-client">Client Name</label>
+            <input class="input" type="text" id="ai-inv-client" name="client_name" required>
+          </div>
+          <div class="field">
+            <label for="ai-inv-email">Client Email</label>
+            <input class="input" type="email" id="ai-inv-email" name="client_email">
+          </div>
+        </div>
+        <div class="field-row" style="margin-top:12px;">
+          <div class="field">
+            <label for="ai-inv-amount">Total Amount</label>
+            <input class="input mono" type="number" step="0.01" min="0" id="ai-inv-amount" name="total_amount" required>
+          </div>
+          <div class="field">
+            <label for="ai-inv-currency">Currency</label>
+            <select class="select" id="ai-inv-currency" name="currency">
+              <option value="SDG">SDG</option>
+              <option value="USD">USD</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ai-inv-channel">Payment Channel</label>
+            <select class="select" id="ai-inv-channel" name="payment_channel">
+              <option value="bankak">Bankak</option>
+              <option value="fawry">Fawry</option>
+              <option value="ocash">OCash</option>
+              <option value="cash">Cash</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-row" style="margin-top:12px;">
+          <div class="field">
+            <label for="ai-inv-lang">Language</label>
+            <select class="select" id="ai-inv-lang" name="language">
+              <option value="ar">AR</option>
+              <option value="en">EN</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ai-inv-mode">Creation Mode</label>
+            <select class="select" id="ai-inv-mode" name="mode">
+              <option value="ai">Draft via Groq Invoicer Agent</option>
+              <option value="direct">Save Direct Draft Invoice</option>
+            </select>
+          </div>
+        </div>
+        <div class="field" style="margin-top:12px;">
+          <label for="ai-inv-notes">Line Items / Notes</label>
+          <textarea class="textarea" id="ai-inv-notes" name="notes" rows="3" placeholder="e.g. Prism EDU Annual License (500 students)"></textarea>
+        </div>
+      </form>
+    </div>
+    <div class="overlay-foot">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" form="dlg-ai-invoice-f" class="btn btn-primary">Create Invoice</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="dlg-ai-receipt" aria-hidden="true">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ai-rcpt-title">
+    <div class="overlay-head">
+      <div><h2 id="ai-rcpt-title">Log Sudanese Payment Receipt</h2></div>
+      <button type="button" class="btn btn-icon btn-sm" data-close aria-label="Close"><?= so_icon('x') ?></button>
+    </div>
+    <div class="overlay-body">
+      <form id="dlg-ai-receipt-f" method="post" action="dashboard.php?page=ai_finance">
+        <input type="hidden" name="action" value="ai_record_receipt">
+        <input type="hidden" name="csrf_token" value="<?= so_e((string)($_SESSION['csrf_token'] ?? '')) ?>">
+        <div class="field-row">
+          <div class="field">
+            <label for="ai-rcpt-invoice">Invoice</label>
+            <select class="select" id="ai-rcpt-invoice" name="invoice_id">
+              <option value="">— Unlinked —</option>
+              <?php foreach ($aiInvoices as $invOpt): ?>
+                <option value="<?= (int)$invOpt['id'] ?>"><?= so_e($invOpt['invoice_number'] . ' — ' . $invOpt['client_name']) ?></option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ai-rcpt-channel">Channel</label>
+            <select class="select" id="ai-rcpt-channel" name="payment_channel">
+              <option value="bankak">Bankak</option>
+              <option value="fawry">Fawry</option>
+              <option value="ocash">OCash</option>
+              <option value="cash">Cash</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-row" style="margin-top:12px;">
+          <div class="field">
+            <label for="ai-rcpt-ref">Transaction Reference</label>
+            <input class="input mono" type="text" id="ai-rcpt-ref" name="transaction_ref" required placeholder="e.g. BNK-994821">
+          </div>
+          <div class="field">
+            <label for="ai-rcpt-sender">Sender Name</label>
+            <input class="input" type="text" id="ai-rcpt-sender" name="sender_name">
+          </div>
+        </div>
+        <div class="field-row" style="margin-top:12px;">
+          <div class="field">
+            <label for="ai-rcpt-amount">Amount Claimed</label>
+            <input class="input mono" type="number" step="0.01" min="0.01" id="ai-rcpt-amount" name="amount_claimed" required>
+          </div>
+          <div class="field">
+            <label for="ai-rcpt-currency">Currency</label>
+            <select class="select" id="ai-rcpt-currency" name="currency">
+              <option value="SDG">SDG</option>
+              <option value="USD">USD</option>
+            </select>
+          </div>
+        </div>
+      </form>
+    </div>
+    <div class="overlay-foot">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" form="dlg-ai-receipt-f" class="btn btn-primary">Submit &amp; Verify</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="dlg-ai-content" aria-hidden="true">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ai-cnt-title">
+    <div class="overlay-head">
+      <div><h2 id="ai-cnt-title">New Content / Ad Request</h2></div>
+      <button type="button" class="btn btn-icon btn-sm" data-close aria-label="Close"><?= so_icon('x') ?></button>
+    </div>
+    <div class="overlay-body">
+      <form id="dlg-ai-content-f" method="post" action="dashboard.php?page=ai_growth">
+        <input type="hidden" name="action" value="ai_create_content">
+        <input type="hidden" name="csrf_token" value="<?= so_e((string)($_SESSION['csrf_token'] ?? '')) ?>">
+        <div class="field-row">
+          <div class="field">
+            <label for="ai-cnt-camp">Campaign Name</label>
+            <input class="input" type="text" id="ai-cnt-camp" name="campaign_name" value="Q4 Product Growth" required>
+          </div>
+          <div class="field">
+            <label for="ai-cnt-channel">Channel</label>
+            <select class="select" id="ai-cnt-channel" name="channel">
+              <option value="blog_wp">WordPress Blog</option>
+              <option value="facebook">Facebook</option>
+              <option value="instagram">Instagram</option>
+              <option value="linkedin">LinkedIn</option>
+              <option value="whatsapp_broadcast">WhatsApp Broadcast</option>
+              <option value="google_ads">Google Ads</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-row" style="margin-top:12px;">
+          <div class="field">
+            <label for="ai-cnt-type">Content Type</label>
+            <select class="select" id="ai-cnt-type" name="content_type">
+              <option value="blog_post">Blog Post (Copywriter)</option>
+              <option value="social_post">Social Post (Copywriter)</option>
+              <option value="ad_copy">Ad Copy (Ad Writer)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ai-cnt-lang">Language</label>
+            <select class="select" id="ai-cnt-lang" name="language">
+              <option value="both">Bilingual (EN + AR)</option>
+              <option value="ar">Arabic</option>
+              <option value="en">English</option>
+            </select>
+          </div>
+        </div>
+        <div class="field" style="margin-top:12px;">
+          <label for="ai-cnt-topic">Topic Title</label>
+          <input class="input" type="text" id="ai-cnt-topic" name="topic_title" required>
+        </div>
+        <div class="field" style="margin-top:12px;">
+          <label for="ai-cnt-kw">SEO Keywords</label>
+          <input class="input" type="text" id="ai-cnt-kw" name="seo_keywords" placeholder="POS Sudan, VendPulse, Bankak">
+        </div>
+      </form>
+    </div>
+    <div class="overlay-foot">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" form="dlg-ai-content-f" class="btn btn-primary">Queue Writer</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="dlg-ai-social-lead" aria-hidden="true">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ai-sl-title">
+    <div class="overlay-head">
+      <div><h2 id="ai-sl-title">Simulate Social / DM Lead</h2></div>
+      <button type="button" class="btn btn-icon btn-sm" data-close aria-label="Close"><?= so_icon('x') ?></button>
+    </div>
+    <div class="overlay-body">
+      <form id="dlg-ai-sl-f" method="post" action="dashboard.php?page=ai_growth">
+        <input type="hidden" name="action" value="ai_simulate_social_lead">
+        <input type="hidden" name="csrf_token" value="<?= so_e((string)($_SESSION['csrf_token'] ?? '')) ?>">
+        <div class="field-row">
+          <div class="field">
+            <label for="ai-sl-ch">Source Channel</label>
+            <select class="select" id="ai-sl-ch" name="source_channel">
+              <option value="facebook_dm">Facebook DM</option>
+              <option value="instagram_dm">Instagram DM</option>
+              <option value="whatsapp">WhatsApp</option>
+              <option value="website_landing">Website Landing</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ai-sl-lang">Language</label>
+            <select class="select" id="ai-sl-lang" name="language">
+              <option value="ar">AR</option>
+              <option value="en">EN</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-row" style="margin-top:12px;">
+          <div class="field">
+            <label for="ai-sl-name">Lead Name</label>
+            <input class="input" type="text" id="ai-sl-name" name="lead_name" required>
+          </div>
+          <div class="field">
+            <label for="ai-sl-phone">Phone / Handle</label>
+            <input class="input" type="text" id="ai-sl-phone" name="phone">
+          </div>
+        </div>
+        <div class="field" style="margin-top:12px;">
+          <label for="ai-sl-msg">Raw Message</label>
+          <textarea class="textarea" id="ai-sl-msg" name="raw_message" rows="3" required></textarea>
+        </div>
+      </form>
+    </div>
+    <div class="overlay-foot">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" form="dlg-ai-sl-f" class="btn btn-primary">Capture Lead</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="dlg-ai-project" aria-hidden="true">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ai-prj-title">
+    <div class="overlay-head">
+      <div><h2 id="ai-prj-title">New Client Deployment</h2></div>
+      <button type="button" class="btn btn-icon btn-sm" data-close aria-label="Close"><?= so_icon('x') ?></button>
+    </div>
+    <div class="overlay-body">
+      <form id="dlg-ai-prj-f" method="post" action="dashboard.php?page=ai_delivery">
+        <input type="hidden" name="action" value="ai_create_project">
+        <input type="hidden" name="csrf_token" value="<?= so_e((string)($_SESSION['csrf_token'] ?? '')) ?>">
+        <div class="field-row">
+          <div class="field">
+            <label for="ai-prj-client">Client Name</label>
+            <input class="input" type="text" id="ai-prj-client" name="client_name" required>
+          </div>
+          <div class="field">
+            <label for="ai-prj-email">Client Email</label>
+            <input class="input" type="email" id="ai-prj-email" name="client_email">
+          </div>
+        </div>
+        <div class="field-row" style="margin-top:12px;">
+          <div class="field">
+            <label for="ai-prj-prod">Product</label>
+            <select class="select" id="ai-prj-prod" name="product_name">
+              <option value="Prism EDU">Prism EDU</option>
+              <option value="VendPulse">VendPulse</option>
+              <option value="BeamStock">BeamStock</option>
+              <option value="ArcNav">ArcNav</option>
+              <option value="Custom Web/IT">Custom Web/IT</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ai-prj-lang">Language</label>
+            <select class="select" id="ai-prj-lang" name="language">
+              <option value="ar">AR</option>
+              <option value="en">EN</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ai-prj-date">Target Go-Live</label>
+            <input class="input mono" type="date" id="ai-prj-date" name="target_golive_date" value="<?= so_e(gmdate('Y-m-d', strtotime('+14 days'))) ?>">
+          </div>
+        </div>
+      </form>
+    </div>
+    <div class="overlay-foot">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" form="dlg-ai-prj-f" class="btn btn-primary">Create &amp; Start Onboarding</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="dlg-ai-sop" aria-hidden="true">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ai-sop-title">
+    <div class="overlay-head">
+      <div><h2 id="ai-sop-title">Draft SOP from Technical Notes</h2></div>
+      <button type="button" class="btn btn-icon btn-sm" data-close aria-label="Close"><?= so_icon('x') ?></button>
+    </div>
+    <div class="overlay-body">
+      <form id="dlg-ai-sop-f" method="post" action="dashboard.php?page=ai_delivery">
+        <input type="hidden" name="action" value="ai_generate_sop">
+        <input type="hidden" name="csrf_token" value="<?= so_e((string)($_SESSION['csrf_token'] ?? '')) ?>">
+        <div class="field-row">
+          <div class="field">
+            <label for="ai-sop-t">SOP Title</label>
+            <input class="input" type="text" id="ai-sop-t" name="title" required>
+          </div>
+          <div class="field">
+            <label for="ai-sop-lang">Language</label>
+            <select class="select" id="ai-sop-lang" name="language">
+              <option value="both">Bilingual (EN + AR)</option>
+              <option value="en">EN</option>
+              <option value="ar">AR</option>
+            </select>
+          </div>
+        </div>
+        <div class="field" style="margin-top:12px;">
+          <label for="ai-sop-notes">Technical Notes / Resolved Ticket Summary</label>
+          <textarea class="textarea" id="ai-sop-notes" name="notes" rows="5" required></textarea>
+        </div>
+      </form>
+    </div>
+    <div class="overlay-foot">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" form="dlg-ai-sop-f" class="btn btn-primary">Generate SOP</button>
+    </div>
+  </div>
+</div>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script src="assets/js/spectraops-ui.js?v=<?= (int)@filemtime(__DIR__ . '/assets/js/spectraops-ui.js') ?>"></script>

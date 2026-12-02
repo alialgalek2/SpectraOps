@@ -14,6 +14,14 @@ Options -MultiViews
     RewriteRule ^api/v1/heartbeat/?$ api/v1/heartbeat.php [L,QSA]
     RewriteRule ^api/v1/orders/provision/?$ api/v1/orders/provision.php [L,QSA]
     RewriteRule ^api/deployments/([0-9]+)/download-bundle/?$ api/v1/fleet.php?action=download_bundle&id=$1 [L,QSA]
+    RewriteRule ^api/ai/(.*)$ api/ai/router.php?route=$1 [L,QSA]
+    RewriteRule ^ai/briefing/?$ dashboard.php?page=ai_briefing [L,QSA]
+    RewriteRule ^ai/approvals/?$ dashboard.php?page=ai_approvals [L,QSA]
+    RewriteRule ^ai/agents/?$ dashboard.php?page=ai_agents [L,QSA]
+    RewriteRule ^ai/knowledge/?$ dashboard.php?page=ai_knowledge [L,QSA]
+    RewriteRule ^ai/finance/?$ dashboard.php?page=ai_finance [L,QSA]
+    RewriteRule ^ai/growth/?$ dashboard.php?page=ai_growth [L,QSA]
+    RewriteRule ^ai/delivery/?$ dashboard.php?page=ai_delivery [L,QSA]
     RewriteRule ^portal/?$ portal/download.php [L,QSA]
 </IfModule>
 <IfModule mod_setenvif.c>

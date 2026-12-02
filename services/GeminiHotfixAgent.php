@@ -18,8 +18,9 @@ class GeminiHotfixAgent {
 
     public function __construct(string $apiKey, string $codebasesRoot, string $updatesOutputDir, string $model = '') {
         $this->apiKey = $apiKey;
-        $this->model = $model !== '' ? $model : (getenv('GEMINI_MODEL') ?: 'gemini-3.8-flash');
-        $this->apiEndpoint = "https://generativelanguage.googleapis.com/v1beta/models/{$this->model}:generateContent?key=" . $this->apiKey;
+        $this->model = $model !== '' ? $model : (getenv('HOTFIX_GROQ_MODEL') ?: (getenv('DEFAULT_GROQ_MODEL') ?: 'openai/gpt-oss-120b'));
+        $base = rtrim((string)(getenv('GROQ_BASE_URL') ?: 'https://api.groq.com/openai/v1'), '/');
+        $this->apiEndpoint = "{$base}/chat/completions";
         $this->codebasesRoot = rtrim($codebasesRoot, DIRECTORY_SEPARATOR);
         $this->updatesOutputDir = rtrim($updatesOutputDir, DIRECTORY_SEPARATOR);
 
@@ -91,35 +92,32 @@ class GeminiHotfixAgent {
                     . "4. Ensure backward compatibility and zero breaking changes.";
         }
 
-        $payload = [
-            'contents' => [['role' => 'user', 'parts' => [['text' => $prompt]]]],
-            'generationConfig' => [
-                'responseMimeType' => 'application/json',
-                'responseSchema' => [
-                    'type' => 'OBJECT',
-                    'properties' => [
-                        'root_cause' => ['type' => 'STRING'],
-                        'fix_summary' => ['type' => 'STRING'],
-                        'suggested_version' => ['type' => 'STRING'],
-                        'fixed_file_path' => ['type' => 'STRING'],
-                        'corrected_code' => ['type' => 'STRING']
+        $buildPayload = static function (string $modelName) use ($prompt): string {
+            return (string)json_encode([
+                'model' => $modelName,
+                'temperature' => 0.2,
+                'response_format' => ['type' => 'json_object'],
+                'messages' => [
+                    [
+                        'role' => 'system',
+                        'content' => 'Return a strict JSON object with keys: root_cause (string), fix_summary (string), suggested_version (string), fixed_file_path (string), corrected_code (string).',
                     ],
-                    'required' => ['root_cause', 'fix_summary', 'suggested_version', 'fixed_file_path', 'corrected_code']
+                    [
+                        'role' => 'user',
+                        'content' => $prompt,
+                    ],
                 ],
-                'temperature' => 0.2
-            ]
-        ];
-
-        // Optimize latency and avoid 503 queues on Gemini 3.x models
-        if (str_contains($this->model, 'gemini-3.')) {
-            $payload['generationConfig']['thinkingConfig'] = ['thinkingLevel' => 'LOW'];
-        }
+            ], JSON_UNESCAPED_SLASHES);
+        };
 
         $curlOptions = [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => json_encode($payload),
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_POSTFIELDS => $buildPayload($this->model),
+            CURLOPT_HTTPHEADER => [
+                'Content-Type: application/json',
+                'Authorization: Bearer ' . $this->apiKey,
+            ],
             CURLOPT_TIMEOUT => 30
         ];
 
@@ -158,7 +156,7 @@ class GeminiHotfixAgent {
             $response = curl_exec($ch);
             $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
             $curlErr = curl_error($ch);
-            curl_close($ch);
+            unset($ch);
 
             if ($httpCode === 200 && $response) {
                 break;
@@ -174,22 +172,22 @@ class GeminiHotfixAgent {
         }
 
         if ($httpCode !== 200 || !$response) {
-            // High-demand resilience: if primary model is unavailable (503 / timeout / error),
-            // seamlessly failover through stable fast companions
-            $fallbackChain = ['gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
-            
+            // High-demand resilience: failover through active Groq models
+            $fallbackChain = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'llama-3.3-70b-versatile'];
+
             foreach ($fallbackChain as $companion) {
                 if ($companion === $this->model) {
                     continue;
                 }
 
-                $fallbackEndpoint = "https://generativelanguage.googleapis.com/v1beta/models/{$companion}:generateContent?key=" . $this->apiKey;
-                $chFallback = curl_init($fallbackEndpoint);
-                curl_setopt_array($chFallback, $curlOptions);
+                $fallbackOpts = $curlOptions;
+                $fallbackOpts[CURLOPT_POSTFIELDS] = $buildPayload($companion);
+                $chFallback = curl_init($this->apiEndpoint);
+                curl_setopt_array($chFallback, $fallbackOpts);
                 $fallbackRes = curl_exec($chFallback);
                 $fallbackCode = curl_getinfo($chFallback, CURLINFO_HTTP_CODE);
                 $fallbackErr = curl_error($chFallback);
-                curl_close($chFallback);
+                unset($chFallback);
 
                 if ($fallbackCode === 200 && $fallbackRes) {
                     $response = $fallbackRes;
@@ -200,16 +198,16 @@ class GeminiHotfixAgent {
             }
 
             if ($httpCode !== 200 || !$response) {
-                throw new RuntimeException("Gemini API call failed (HTTP {$httpCode}): " . ($curlErr !== '' ? "cURL Error: {$curlErr}" : (string)$response));
+                throw new RuntimeException("Groq API call failed (HTTP {$httpCode}): " . ($curlErr !== '' ? "cURL Error: {$curlErr}" : (string)$response));
             }
         }
 
         $resJson = json_decode((string)$response, true);
-        $rawContent = $resJson['candidates'][0]['content']['parts'][0]['text'] ?? null;
+        $rawContent = $resJson['choices'][0]['message']['content'] ?? null;
         $parsedFix = json_decode((string)$rawContent, true);
 
         if (!is_array($parsedFix) || empty($parsedFix['corrected_code'])) {
-            throw new RuntimeException("Gemini returned invalid or unparseable structured response.");
+            throw new RuntimeException("Groq returned invalid or unparseable structured response.");
         }
 
         $correctedCode = $parsedFix['corrected_code'];
