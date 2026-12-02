@@ -555,6 +555,12 @@ class Database {
                 if (is_file($phase34Migration)) {
                     $pdo->exec((string)file_get_contents($phase34Migration));
                 }
+
+                // Expand Bilingual Knowledge Base & replace legacy algaletech@yahoo.com
+                $kbExpandMigration = dirname(__DIR__) . '/database/migrations/' . ($driver === 'sqlite' ? '2026_12_expand_knowledge_base_sqlite.sql' : '2026_12_expand_knowledge_base.sql');
+                if (is_file($kbExpandMigration)) {
+                    $pdo->exec((string)file_get_contents($kbExpandMigration));
+                }
             } catch (\Throwable) {}
 
             // Ensure VendPulse product exists in central_products
