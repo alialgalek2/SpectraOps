@@ -125,6 +125,15 @@ try {
         exit;
     }
 
+    if ($route === 'worker/kb-summary' && $method === 'GET') {
+        $requireWorkerAuth();
+        $activeCount = (int)$pdo->query("SELECT COUNT(*) FROM ai_knowledge_base WHERE is_active = 1")->fetchColumn();
+        $yahooCount = (int)$pdo->query("SELECT COUNT(*) FROM ai_knowledge_base WHERE content LIKE '%algaletech@yahoo.com%' OR title LIKE '%algaletech@yahoo.com%'")->fetchColumn();
+        $titles = $pdo->query("SELECT id, category, lang, title FROM ai_knowledge_base WHERE is_active = 1 ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        echo json_encode(['status' => 'success', 'data' => ['active_kb' => $activeCount, 'yahoo_refs' => $yahooCount, 'entries' => $titles]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
     // 2. Dashboard Control Endpoints (Session + Admin + CSRF)
     if ($method !== 'GET' && empty($_SERVER['HTTP_X_CSRF_TOKEN']) && !empty($input['csrf_token'])) {
         $_SERVER['HTTP_X_CSRF_TOKEN'] = (string)$input['csrf_token'];
