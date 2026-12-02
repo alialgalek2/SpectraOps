@@ -912,4 +912,210 @@ class AiWorkforceView
         <?php
         return (string)ob_get_clean();
     }
+
+    public static function renderCommander(array $pulse, array $messages, array $memories, array $policies, int $sessionId, bool $isAdmin, string $csrfToken, ?array $pendingAction = null): string
+    {
+        ob_start();
+        $depOnline  = (int)($pulse['deployments_online'] ?? 0);
+        $depTotal   = (int)($pulse['deployments_total'] ?? 0);
+        $expLic     = (int)($pulse['expiring_licenses_7d'] ?? 0);
+        $pendAppr   = (int)($pulse['pending_approvals'] ?? 0);
+        $openSdg    = (float)($pulse['open_sdg'] ?? 0);
+        $openUsd    = (float)($pulse['open_usd'] ?? 0);
+        $pendRcpt   = (int)($pulse['pending_receipts'] ?? 0);
+        $memCount   = count($memories);
+        ?>
+        <section class="strip" aria-label="Executive Commander pulse">
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot <?= $depTotal > 0 && $depOnline === $depTotal ? 'dot-ok' : 'dot-accent' ?>"></span>Fleet &amp; Licenses</span>
+            <div class="strip-value is-info"><?= $depOnline ?> / <?= $depTotal ?></div>
+            <div class="strip-sub"><?= $expLic ?> expiring within 7d</div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot <?= $pendAppr > 0 ? 'dot-warn' : 'dot-ok' ?>"></span>Approval Queue</span>
+            <div class="strip-value <?= $pendAppr > 0 ? 'is-warn' : 'is-ok' ?>"><?= $pendAppr ?></div>
+            <div class="strip-sub">Across all 17 Groq agents</div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot <?= $pendRcpt > 0 ? 'dot-warn' : 'dot-accent' ?>"></span>Open Receivables</span>
+            <div class="strip-value"><?= so_e(number_format($openSdg, 0)) ?> <span class="cell-sub">SDG</span></div>
+            <div class="strip-sub">USD $<?= so_e(number_format($openUsd, 2)) ?> · <?= $pendRcpt ?> pending receipts</div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot dot-ok"></span>Commander Memory</span>
+            <div class="strip-value is-ok"><?= $memCount ?></div>
+            <div class="strip-sub">Directives &amp; client profiles</div>
+          </div>
+        </section>
+
+        <div class="content">
+          <div class="cmd-grid">
+            <!-- Left 70%: Executive Command Console -->
+            <section class="panel">
+              <div class="panel-head">
+                <h2>Executive Command Console <small class="mono" style="margin-left:6px;">#<?= (int)$sessionId ?></small></h2>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-sm" id="cmd-tts-toggle" data-cmd-tts aria-pressed="false">Speak Reply: Off</button>
+                  <?php if ($isAdmin): ?>
+                    <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                      <input type="hidden" name="action" value="ai_cmd_new_session">
+                      <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                      <button type="submit" class="btn btn-sm">New Thread</button>
+                    </form>
+                  <?php endif; ?>
+                </div>
+              </div>
+
+              <div class="cmd-stream" id="cmd-stream" data-session-id="<?= (int)$sessionId ?>" data-csrf="<?= so_e($csrfToken) ?>">
+                <?php if (empty($messages)): ?>
+                  <div class="alert alert-info">
+                    <div>
+                      <strong>Executive Commander Ready</strong>
+                      <div class="cell-sub" style="margin-top:4px;">Issue a command in English or Arabic. Commander can inspect fleet telemetry, query finance/projects, recall memory, delegate to any of the 17 agents, and stage actions for confirmation.</div>
+                    </div>
+                  </div>
+                <?php else: ?>
+                  <?php foreach ($messages as $m):
+                    if (($m['role'] ?? '') === 'tool') continue;
+                    $isUser = ($m['role'] ?? '') === 'user';
+                    $tCalls = !empty($m['tool_calls_json']) ? (json_decode((string)$m['tool_calls_json'], true) ?: []) : [];
+                  ?>
+                    <div class="cmd-msg <?= $isUser ? 'is-user' : '' ?>">
+                      <div class="cmd-msg-head">
+                        <strong><?= $isUser ? 'Ali (CEO)' : 'Executive Commander' ?></strong>
+                        <span class="mono"><?= so_e(substr((string)($m['created_at'] ?? ''), 11, 5)) ?></span>
+                      </div>
+                      <?php if (!empty($tCalls)): ?>
+                        <div class="cmd-tools">
+                          <?php foreach ($tCalls as $tc):
+                            $tSt = (string)($tc['status'] ?? 'ok');
+                            $tPill = $tSt === 'ok' ? 'pill-ok' : ($tSt === 'awaiting_confirm' ? 'pill-warn' : 'pill-crit');
+                          ?>
+                            <span class="pill <?= $tPill ?> mono"><?= so_e(($tSt === 'ok' ? '✓ ' : '') . ($tc['tool'] ?? 'tool')) ?></span>
+                          <?php endforeach; ?>
+                        </div>
+                      <?php endif; ?>
+                      <div class="cmd-msg-body" dir="auto"><?= so_e((string)$m['content']) ?></div>
+                    </div>
+                  <?php endforeach; ?>
+                <?php endif; ?>
+
+                <?php if ($pendingAction && $isAdmin): ?>
+                  <div class="alert alert-warning" id="cmd-pending-card">
+                    <div style="flex:1;">
+                      <strong>Confirmation Required: <span class="mono"><?= so_e($pendingAction['tool_name']) ?></span></strong>
+                      <div class="cell-sub" style="margin-top:4px;"><?= so_e($pendingAction['summary'] ?? '') ?></div>
+                      <div class="btn-row" style="margin-top:10px;">
+                        <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                          <input type="hidden" name="action" value="ai_cmd_confirm">
+                          <input type="hidden" name="session_id" value="<?= (int)$sessionId ?>">
+                          <input type="hidden" name="tool_name" value="<?= so_e($pendingAction['tool_name']) ?>">
+                          <input type="hidden" name="args_json" value="<?= so_e(json_encode($pendingAction['args'] ?? [], JSON_UNESCAPED_UNICODE)) ?>">
+                          <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                          <button type="submit" class="btn btn-sm btn-primary">Confirm &amp; Execute</button>
+                        </form>
+                        <button type="button" class="btn btn-sm" data-cmd-dismiss="#cmd-pending-card">Cancel</button>
+                      </div>
+                    </div>
+                  </div>
+                <?php endif; ?>
+              </div>
+
+              <?php if ($isAdmin): ?>
+                <div class="cmd-compose">
+                  <div class="chips" aria-label="Quick commands">
+                    <button type="button" class="chip" data-cmd-preset="Run a System & Fleet Health Check across deployments, licenses, and open errors.">System &amp; Fleet Health Check</button>
+                    <button type="button" class="chip" data-cmd-preset="Review Pending Approvals and summarize any high-risk items.">Review Pending Approvals</button>
+                    <button type="button" class="chip" data-cmd-preset="Check Overdue Invoices & Bankak Sweep status.">Overdue Invoices &amp; Bankak Sweep</button>
+                    <button type="button" class="chip" data-cmd-preset="Draft a bilingual Client Quote via proposal-writer.">Draft Client Quote</button>
+                  </div>
+                  <form method="post" action="dashboard.php?page=ai_commander" id="cmd-form" class="cmd-compose-row">
+                    <input type="hidden" name="action" value="ai_cmd_chat">
+                    <input type="hidden" name="session_id" value="<?= (int)$sessionId ?>">
+                    <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                    <label for="cmd-input" class="sr-only">Command</label>
+                    <input class="input" type="text" id="cmd-input" name="message" placeholder="Command SpectraOps in English or Arabic…" required autocomplete="off">
+                    <button type="button" class="btn btn-icon" id="cmd-mic-btn" data-cmd-mic title="Voice input" aria-label="Voice input"><?= so_icon('activity') ?></button>
+                    <button type="submit" class="btn btn-primary">Send</button>
+                  </form>
+                </div>
+              <?php endif; ?>
+            </section>
+
+            <!-- Right 30%: Persistent Memory & Autonomy Guardrails -->
+            <aside class="hf-side">
+              <section class="panel">
+                <div class="panel-head"><h2>Active Memory Bank</h2><small><?= $memCount ?> saved</small></div>
+                <ul class="list">
+                  <?php if (empty($memories)): ?>
+                    <li><span class="dim">No persistent directives yet.</span></li>
+                  <?php else: ?>
+                    <?php foreach ($memories as $mem): ?>
+                      <li>
+                        <div class="list-main">
+                          <strong><span class="tag"><?= so_e($mem['scope']) ?></span> <span class="mono"><?= so_e($mem['entity_key']) ?></span></strong>
+                          <span class="cell-sub"><?= so_e($mem['summary']) ?></span>
+                        </div>
+                        <?php if ($isAdmin): ?>
+                          <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                            <input type="hidden" name="action" value="ai_cmd_del_memory">
+                            <input type="hidden" name="memory_id" value="<?= (int)$mem['id'] ?>">
+                            <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                            <button type="submit" class="btn btn-sm btn-ghost" aria-label="Delete memory"><?= so_icon('x') ?></button>
+                          </form>
+                        <?php endif; ?>
+                      </li>
+                    <?php endforeach; ?>
+                  <?php endif; ?>
+                </ul>
+                <?php if ($isAdmin): ?>
+                  <div class="panel-body" style="border-top:1px solid var(--line);">
+                    <form method="post" action="dashboard.php?page=ai_commander" class="stack" style="gap:8px;">
+                      <input type="hidden" name="action" value="ai_cmd_save_memory">
+                      <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                      <select class="select" name="scope" aria-label="Memory scope">
+                        <option value="executive_directive">executive_directive</option>
+                        <option value="client_profile">client_profile</option>
+                        <option value="deployment_note">deployment_note</option>
+                        <option value="business_fact">business_fact</option>
+                      </select>
+                      <input class="input mono" type="text" name="entity_key" placeholder="key e.g. ali_preferences" required>
+                      <input class="input" type="text" name="summary" placeholder="Directive or client fact…" required>
+                      <button type="submit" class="btn btn-sm">Save Memory</button>
+                    </form>
+                  </div>
+                <?php endif; ?>
+              </section>
+
+              <section class="panel">
+                <div class="panel-head"><h2>Tool Autonomy Matrix</h2><small><?= count($policies) ?> tools</small></div>
+                <ul class="list">
+                  <?php foreach ($policies as $pol):
+                    $isAuto = ($pol['autonomy_mode'] ?? 'auto_execute') === 'auto_execute';
+                  ?>
+                    <li>
+                      <div class="list-main">
+                        <strong class="mono"><?= so_e($pol['tool_name']) ?></strong>
+                        <span class="cell-sub"><?= so_e($pol['description']) ?></span>
+                      </div>
+                      <?php if ($isAdmin): ?>
+                        <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                          <input type="hidden" name="action" value="ai_cmd_toggle_policy">
+                          <input type="hidden" name="tool_name" value="<?= so_e($pol['tool_name']) ?>">
+                          <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                          <button type="submit" class="btn btn-sm <?= $isAuto ? 'btn-ghost' : 'btn-primary' ?>"><?= $isAuto ? 'Auto' : 'Confirm' ?></button>
+                        </form>
+                      <?php else: ?>
+                        <span class="pill <?= $isAuto ? 'pill-ok' : 'pill-warn' ?>"><?= $isAuto ? 'Auto' : 'Confirm' ?></span>
+                      <?php endif; ?>
+                    </li>
+                  <?php endforeach; ?>
+                </ul>
+              </section>
+            </aside>
+          </div>
+        </div>
+        <?php
+        return (string)ob_get_clean();
+    }
 }

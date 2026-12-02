@@ -7,10 +7,12 @@ header('X-Content-Type-Options: nosniff');
 require_once dirname(__DIR__, 3) . '/src/Database.php';
 require_once dirname(__DIR__, 3) . '/src/OperatorAuth.php';
 require_once dirname(__DIR__, 3) . '/src/Services/AiWorkforceService.php';
+require_once dirname(__DIR__, 3) . '/src/Services/ExecutiveCommanderService.php';
 
 use FleetHub\Database;
 use FleetHub\OperatorAuth;
 use FleetHub\Services\AiWorkforceService;
+use FleetHub\Services\ExecutiveCommanderService;
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $route = trim((string)($_GET['route'] ?? ''), '/');
@@ -134,6 +136,28 @@ try {
         exit;
     }
 
+    if ($route === 'worker/commander-heartbeat' && $method === 'POST') {
+        $requireWorkerAuth();
+        $cmd = new ExecutiveCommanderService($pdo);
+        $res = $cmd->runProactiveHeartbeat();
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'webhooks/telegram' && $method === 'POST') {
+        $expectedTg = trim((string)(getenv('TELEGRAM_WEBHOOK_SECRET') ?: ''));
+        $providedTg = trim((string)($_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN'] ?? ''));
+        if ($expectedTg === '' || $providedTg === '' || !hash_equals($expectedTg, $providedTg)) {
+            http_response_code(401);
+            echo json_encode(['status' => 'error', 'message' => 'Invalid Telegram webhook secret.']);
+            exit;
+        }
+        $cmd = new ExecutiveCommanderService($pdo);
+        $res = $cmd->handleTelegramWebhook($input);
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
     // 2. Dashboard Control Endpoints (Session + Admin + CSRF)
     if ($method !== 'GET' && empty($_SERVER['HTTP_X_CSRF_TOKEN']) && !empty($input['csrf_token'])) {
         $_SERVER['HTTP_X_CSRF_TOKEN'] = (string)$input['csrf_token'];
@@ -207,6 +231,59 @@ try {
         $res = $service->generateSop($input);
         http_response_code(201);
         echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    // 3. Executive Commander Console Endpoints
+    $cmdService = new ExecutiveCommanderService($pdo);
+
+    if ($route === 'commander/chat' && $method === 'POST') {
+        $sid = (int)($input['session_id'] ?? 0);
+        if ($sid <= 0) {
+            $sid = $cmdService->getOrCreateActiveSession('web_console');
+        }
+        $res = $cmdService->chat($sid, (string)($input['message'] ?? ''), $userId);
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'commander/confirm' && $method === 'POST') {
+        $sid = (int)($input['session_id'] ?? 0);
+        $toolName = (string)($input['tool_name'] ?? '');
+        $args = is_array($input['args'] ?? null) ? $input['args'] : [];
+        $res = $cmdService->confirmPendingAction($sid, $toolName, $args, $userId);
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'commander/sessions' && $method === 'GET') {
+        $rows = $pdo->query("SELECT id, channel, title, status, updated_at FROM ai_commander_sessions ORDER BY id DESC LIMIT 30")->fetchAll(PDO::FETCH_ASSOC);
+        echo json_encode(['status' => 'success', 'data' => $rows]);
+        exit;
+    }
+
+    if ($route === 'commander/sessions/new' && $method === 'POST') {
+        $sid = $cmdService->createSession('web_console', null, trim((string)($input['title'] ?? 'Executive Session')) ?: 'Executive Session');
+        echo json_encode(['status' => 'success', 'data' => ['session_id' => $sid]]);
+        exit;
+    }
+
+    if ($route === 'commander/memory/delete' && $method === 'POST') {
+        $cmdService->deleteMemory((int)($input['memory_id'] ?? 0));
+        echo json_encode(['status' => 'success']);
+        exit;
+    }
+
+    if ($route === 'commander/memory/save' && $method === 'POST') {
+        $reg = new \FleetHub\Services\CommanderToolRegistry($pdo);
+        $res = $reg->savePersistentMemory($input, (int)($input['session_id'] ?? 0));
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    if ($route === 'commander/policies/toggle' && $method === 'POST') {
+        $res = $cmdService->togglePolicy((string)($input['tool_name'] ?? ''));
+        echo json_encode(['status' => 'success', 'data' => $res]);
         exit;
     }
 

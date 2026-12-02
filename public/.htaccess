@@ -16,6 +16,7 @@ Options -MultiViews
     RewriteRule ^api/deployments/([0-9]+)/download-bundle/?$ api/v1/fleet.php?action=download_bundle&id=$1 [L,QSA]
     RewriteRule ^api/ai/(.*)$ api/ai/router.php?route=$1 [L,QSA]
     RewriteRule ^ai/briefing/?$ dashboard.php?page=ai_briefing [L,QSA]
+    RewriteRule ^ai/commander/?$ dashboard.php?page=ai_commander [L,QSA]
     RewriteRule ^ai/approvals/?$ dashboard.php?page=ai_approvals [L,QSA]
     RewriteRule ^ai/agents/?$ dashboard.php?page=ai_agents [L,QSA]
     RewriteRule ^ai/knowledge/?$ dashboard.php?page=ai_knowledge [L,QSA]

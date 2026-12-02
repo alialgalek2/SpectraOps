@@ -286,6 +286,46 @@
       SO.open('#dlg-ai-receipt');
       return;
     }
+    var presetBtn = t.closest('[data-cmd-preset]');
+    if (presetBtn) {
+      e.preventDefault();
+      var cmdInp = document.getElementById('cmd-input');
+      if (cmdInp) {
+        cmdInp.value = presetBtn.getAttribute('data-cmd-preset') || '';
+        cmdInp.focus();
+      }
+      return;
+    }
+    var dismissBtn = t.closest('[data-cmd-dismiss]');
+    if (dismissBtn) {
+      e.preventDefault();
+      var el = document.querySelector(dismissBtn.getAttribute('data-cmd-dismiss'));
+      if (el) el.remove();
+      return;
+    }
+    var ttsBtn = t.closest('[data-cmd-tts]');
+    if (ttsBtn) {
+      e.preventDefault();
+      var on = ttsBtn.getAttribute('aria-pressed') !== 'true';
+      ttsBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      ttsBtn.textContent = on ? 'Speak Reply: On' : 'Speak Reply: Off';
+      try { localStorage.setItem('so_cmd_tts', on ? '1' : '0'); } catch (_) {}
+      return;
+    }
+    var micBtn = t.closest('[data-cmd-mic]');
+    if (micBtn) {
+      e.preventDefault();
+      var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) { SO.toast('Voice input not supported in this browser'); return; }
+      var rec = new SR();
+      rec.lang = 'en-US';
+      rec.onresult = function (ev) {
+        var inp = document.getElementById('cmd-input');
+        if (inp && ev.results && ev.results[0]) inp.value = ev.results[0][0].transcript;
+      };
+      rec.start();
+      return;
+    }
     var depEl = t.closest('[data-dep-open]');
     if (depEl) {
       e.preventDefault();

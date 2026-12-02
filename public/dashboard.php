@@ -14,6 +14,7 @@ require_once dirname(__DIR__) . '/src/Hotfix/HotfixService.php';
 require_once dirname(__DIR__) . '/src/Hotfix/HotfixView.php';
 require_once dirname(__DIR__) . '/src/Services/AiWorkforceService.php';
 require_once dirname(__DIR__) . '/src/Services/AiWorkforceView.php';
+require_once dirname(__DIR__) . '/src/Services/ExecutiveCommanderService.php';
 if (file_exists(dirname(__DIR__) . '/services/GeminiHotfixAgent.php')) {
     require_once dirname(__DIR__) . '/services/GeminiHotfixAgent.php';
 } elseif (file_exists(dirname(__DIR__) . '/src/Services/GeminiHotfixAgent.php')) {
@@ -28,6 +29,7 @@ use FleetHub\Hotfix\HotfixService;
 use FleetHub\Hotfix\HotfixView;
 use FleetHub\Services\AiWorkforceService;
 use FleetHub\Services\AiWorkforceView;
+use FleetHub\Services\ExecutiveCommanderService;
 use App\Services\LicenseManager;
 use App\Services\VendPulseLicenseService;
 use App\Services\GeminiHotfixAgent;
@@ -1349,7 +1351,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
 }
 
 // Action: AI Workforce control-plane actions
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['ai_trigger_briefing', 'ai_decide_approval', 'ai_toggle_agent', 'ai_save_agent', 'ai_save_kb', 'ai_toggle_kb', 'ai_delete_kb', 'ai_convert_to_invoice', 'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder', 'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop'], true)) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['ai_trigger_briefing', 'ai_decide_approval', 'ai_toggle_agent', 'ai_save_agent', 'ai_save_kb', 'ai_toggle_kb', 'ai_delete_kb', 'ai_convert_to_invoice', 'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder', 'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop', 'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_policy'], true)) {
     $aiAction = (string)$_POST['action'];
     $uRole = strtolower((string)($_SESSION['fleet_user_role'] ?? 'viewer'));
     $uid = (int)($_SESSION['fleet_user_id'] ?? 0);
@@ -1361,6 +1363,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
         'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder' => 'ai_finance',
         'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead' => 'ai_growth',
         'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop' => 'ai_delivery',
+        'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_policy' => 'ai_commander',
         default => 'ai_briefing',
     };
     if ($uRole !== 'admin') {
@@ -1491,6 +1494,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
         } elseif ($aiAction === 'ai_generate_sop') {
             $res = $aiSvc->generateSop($_POST);
             $_SESSION['flash_feedback'] = ['msg' => "SOP drafting queued (Task #{$res['task_id']}).", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_cmd_chat') {
+            $cmdSvc = new ExecutiveCommanderService($pdo);
+            $sid = (int)($_POST['session_id'] ?? 0) ?: $cmdSvc->getOrCreateActiveSession('web_console');
+            $res = $cmdSvc->chat($sid, (string)($_POST['message'] ?? ''), $uid);
+            if (!empty($res['pending_action'])) {
+                $_SESSION['cmd_pending_action'] = $res['pending_action'];
+            } else {
+                unset($_SESSION['cmd_pending_action']);
+            }
+        } elseif ($aiAction === 'ai_cmd_confirm') {
+            $cmdSvc = new ExecutiveCommanderService($pdo);
+            $sid = (int)($_POST['session_id'] ?? 0) ?: $cmdSvc->getOrCreateActiveSession('web_console');
+            $args = json_decode((string)($_POST['args_json'] ?? '{}'), true) ?: [];
+            $res = $cmdSvc->confirmPendingAction($sid, (string)($_POST['tool_name'] ?? ''), $args, $uid);
+            unset($_SESSION['cmd_pending_action']);
+            $_SESSION['flash_feedback'] = ['msg' => "Executed {$res['tool_name']}.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_cmd_new_session') {
+            $cmdSvc = new ExecutiveCommanderService($pdo);
+            $cmdSvc->createSession('web_console', null, 'Executive Session ' . gmdate('M j H:i'));
+            unset($_SESSION['cmd_pending_action']);
+            $_SESSION['flash_feedback'] = ['msg' => 'Started new Executive Commander thread.', 'type' => 'success'];
+        } elseif ($aiAction === 'ai_cmd_save_memory') {
+            $reg = new \FleetHub\Services\CommanderToolRegistry($pdo);
+            $reg->savePersistentMemory($_POST);
+            $_SESSION['flash_feedback'] = ['msg' => 'Memory entry saved.', 'type' => 'success'];
+        } elseif ($aiAction === 'ai_cmd_del_memory') {
+            $cmdSvc = new ExecutiveCommanderService($pdo);
+            $cmdSvc->deleteMemory((int)($_POST['memory_id'] ?? 0));
+            $_SESSION['flash_feedback'] = ['msg' => 'Memory entry removed.', 'type' => 'info'];
+        } elseif ($aiAction === 'ai_cmd_toggle_policy') {
+            $cmdSvc = new ExecutiveCommanderService($pdo);
+            $res = $cmdSvc->togglePolicy((string)($_POST['tool_name'] ?? ''));
+            $_SESSION['flash_feedback'] = ['msg' => "Policy for {$res['tool_name']} set to {$res['autonomy_mode']}.", 'type' => 'success'];
         }
     } catch (\Throwable $e) {
         $_SESSION['flash_feedback'] = ['msg' => $e->getMessage(), 'type' => 'danger'];
@@ -2280,6 +2316,12 @@ $aiMarketingLeads = [];
 $aiGrowthKpis = [];
 $aiDeliveryProjects = [];
 $aiDeliveryKpis = [];
+$aiCmdPulse = [];
+$aiCmdMessages = [];
+$aiCmdMemories = [];
+$aiCmdPolicies = [];
+$aiCmdSessionId = 0;
+$aiCmdPending = null;
 $aiCatFilter = trim((string)($_GET['cat'] ?? 'all'));
 $aiLangFilter = trim((string)($_GET['lang'] ?? 'all'));
 try {
@@ -2405,6 +2447,17 @@ try {
             'stalled_projects' => (int)$pdo->query("SELECT COUNT(*) FROM ai_delivery_projects WHERE stage = 'stalled'")->fetchColumn(),
             'published_sops'   => count($aiSops),
         ];
+    } elseif ($activePage === 'ai_commander') {
+        $cmdSvc = new ExecutiveCommanderService($pdo);
+        $cmdReg = new \FleetHub\Services\CommanderToolRegistry($pdo);
+        $aiCmdSessionId = $cmdSvc->getOrCreateActiveSession('web_console');
+        $aiCmdPulse = $cmdReg->getExecutivePulse()['pulse'] ?? [];
+        $stMsg = $pdo->prepare("SELECT * FROM ai_commander_messages WHERE session_id = ? ORDER BY id ASC LIMIT 60");
+        $stMsg->execute([$aiCmdSessionId]);
+        $aiCmdMessages = $stMsg->fetchAll(PDO::FETCH_ASSOC);
+        $aiCmdMemories = $pdo->query("SELECT * FROM ai_persistent_memory ORDER BY importance DESC, id DESC LIMIT 30")->fetchAll(PDO::FETCH_ASSOC);
+        $aiCmdPolicies = $pdo->query("SELECT * FROM ai_commander_policies ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        $aiCmdPending = $_SESSION['cmd_pending_action'] ?? null;
     }
 } catch (\Throwable $e) {
     // AI Workforce tables may not exist in older fixtures
@@ -2454,6 +2507,7 @@ if ($filterStatus !== 'all') {
 <a class="rail-link" href="?page=hotfix" <?= so_current($activePage, 'hotfix') ?> title="AI hotfix"><span class="rail-link-main"><?= so_icon('cpu') ?><span class="rail-label">AI hotfix</span></span><span class="count <?= $needsReviewHotfixCount > 0 ? 'count-warn' : '' ?>"><?= (int)$needsReviewHotfixCount ?></span></a>
 <a class="rail-link" href="?page=products" <?= so_current($activePage, 'products') ?> title="Products"><span class="rail-link-main"><?= so_icon('package') ?><span class="rail-label">Products</span></span><span class="count"><?= count($products) ?></span></a>
 <div class="rail-group">AI Workforce</div>
+<a class="rail-link" href="?page=ai_commander" <?= so_current($activePage, 'ai_commander') ?> title="Commander"><span class="rail-link-main"><?= so_icon('cpu') ?><span class="rail-label">Commander</span></span></a>
 <a class="rail-link" href="?page=ai_briefing" <?= so_current($activePage, 'ai_briefing') ?> title="Briefing"><span class="rail-link-main"><?= so_icon('sparkles') ?><span class="rail-label">Briefing</span></span></a>
 <a class="rail-link" href="?page=ai_approvals" <?= so_current($activePage, 'ai_approvals') ?> title="Approvals"><span class="rail-link-main"><?= so_icon('check-circle') ?><span class="rail-label">Approvals</span></span><span class="count <?= $pendingAiApprovalsCount > 0 ? 'count-warn' : '' ?>"><?= (int)$pendingAiApprovalsCount ?></span></a>
 <a class="rail-link" href="?page=ai_agents" <?= so_current($activePage, 'ai_agents') ?> title="Agents"><span class="rail-link-main"><?= so_icon('bot') ?><span class="rail-label">Agents</span></span></a>
@@ -2502,6 +2556,8 @@ if ($filterStatus !== 'all') {
       <h1>Orders</h1><p>Store purchase fulfillment and automated customer provisioning.</p>
     <?php elseif ($activePage === 'users'): ?>
       <h1>Users</h1><p>People who can sign in to this console.</p>
+    <?php elseif ($activePage === 'ai_commander'): ?>
+      <h1>Executive Commander</h1><p>Top-level autonomous assistant governing SpectraOps fleet, finance, approvals, and agents.</p>
     <?php elseif ($activePage === 'ai_briefing'): ?>
       <h1>Morning Briefing</h1><p>Daily executive summary from the Groq CEO reporter.</p>
     <?php elseif ($activePage === 'ai_approvals'): ?>
@@ -3179,6 +3235,10 @@ if ($filterStatus !== 'all') {
 <?php elseif ($activePage === 'hotfix'): ?>
 <!-- ================= VIEW: AI HOTFIX ================= -->
 <?= HotfixView::renderPage($hotfixQueue, $selectedHotfix, $selectedRollout, $hotfixPlan, $isAdmin, (string)($_SESSION['csrf_token'] ?? ''), $hotfixLoadError) ?>
+
+<?php elseif ($activePage === 'ai_commander'): ?>
+<!-- ================= VIEW: AI EXECUTIVE COMMANDER ================= -->
+<?= AiWorkforceView::renderCommander($aiCmdPulse, $aiCmdMessages, $aiCmdMemories, $aiCmdPolicies, $aiCmdSessionId, $isAdmin, (string)($_SESSION['csrf_token'] ?? ''), $aiCmdPending) ?>
 
 <?php elseif ($activePage === 'ai_briefing'): ?>
 <!-- ================= VIEW: AI BRIEFING ================= -->

@@ -473,6 +473,20 @@ body.has-overlay { overflow: hidden; }
 .ic-ok { color: var(--ok); }
 .ic-warn { color: var(--warn); }
 .ic-fail { color: var(--crit); }
+
+/* ---------- 12. Executive Commander -------------------------------------- */
+.cmd-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); gap: 16px; align-items: start; }
+@media (max-width: 1024px) { .cmd-grid { grid-template-columns: 1fr; } }
+.cmd-stream { display: grid; gap: 12px; max-height: 480px; overflow-y: auto; padding: 16px; background: var(--ink); border-bottom: 1px solid var(--line); }
+.cmd-msg { display: grid; gap: 6px; padding: 12px 14px; border-radius: var(--r); border: 1px solid var(--line); background: var(--panel); }
+.cmd-msg.is-user { background: var(--panel-2); border-color: var(--line-strong); }
+.cmd-msg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--text-faint); }
+.cmd-msg-body { font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmd-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.cmd-compose { padding: 14px 16px; display: grid; gap: 10px; background: var(--panel); }
+.cmd-compose-row { display: flex; gap: 8px; align-items: center; }
+.cmd-compose-row .input { flex: 1; min-width: 0; }
+.cmd-confirm { padding: 12px 14px; border-radius: var(--r); border: 1px solid var(--warn); background: var(--warn-bg); color: var(--warn-tx); display: grid; gap: 8px; }
 .dot-accent { background: var(--accent); }
 .rollout .dot { margin-top: 5px; }
 .approve { padding: 16px; display: grid; gap: 12px; }

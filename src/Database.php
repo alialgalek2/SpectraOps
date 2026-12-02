@@ -561,6 +561,12 @@ class Database {
                 if (is_file($kbExpandMigration)) {
                     $pdo->exec((string)file_get_contents($kbExpandMigration));
                 }
+
+                // Phase 5: Executive Commander
+                $phase5Migration = dirname(__DIR__) . '/database/migrations/' . ($driver === 'sqlite' ? '2026_12_phase5_executive_commander_sqlite.sql' : '2026_12_phase5_executive_commander.sql');
+                if (is_file($phase5Migration)) {
+                    $pdo->exec((string)file_get_contents($phase5Migration));
+                }
             } catch (\Throwable) {}
 
             // Ensure VendPulse product exists in central_products

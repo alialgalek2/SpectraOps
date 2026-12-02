@@ -21,6 +21,7 @@ const BRIEFING_CRON = process.env.BRIEFING_CRON || '30 7 * * *';
 const COLLECTIONS_CRON = process.env.COLLECTIONS_CRON || '0 9 * * *';
 const MARKETING_CRON = process.env.MARKETING_CRON || '0 8 * * 1';
 const DELIVERY_CRON = process.env.DELIVERY_CRON || '0 10 * * *';
+const COMMANDER_HEARTBEAT_CRON = process.env.COMMANDER_HEARTBEAT_CRON || '0 */4 * * *';
 const BRIEFING_TZ = process.env.BRIEFING_TZ || undefined;
 
 if (!GROQ_API_KEY) {
@@ -394,6 +395,20 @@ cron.schedule(
       console.log(`[ai-worker] Delivery sweep -> projects_queued=${res?.projects_queued || 0}`);
     } catch (err) {
       console.error('[ai-worker] Failed to run delivery sweep:', err.message);
+    }
+  },
+  BRIEFING_TZ ? { timezone: BRIEFING_TZ } : undefined
+);
+
+// Schedule proactive Executive Commander heartbeat (every 4 hours by default)
+cron.schedule(
+  COMMANDER_HEARTBEAT_CRON,
+  async () => {
+    try {
+      const res = await apiRequest('worker/commander-heartbeat', 'POST', {});
+      console.log(`[ai-worker] Commander heartbeat -> alerts=${res?.alerts_count || 0}`);
+    } catch (err) {
+      console.error('[ai-worker] Failed commander heartbeat:', err.message);
     }
   },
   BRIEFING_TZ ? { timezone: BRIEFING_TZ } : undefined
