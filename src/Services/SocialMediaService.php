@@ -489,11 +489,17 @@ class SocialMediaService
 
         if ($cpHost !== '' && $cpUser !== '' && $cpTok !== '' && function_exists('curl_init')) {
             $ch = curl_init("https://{$cpHost}:2083/execute/Email/list_pops?regex=" . rawurlencode('info@algaletech.com'));
-            curl_setopt_array($ch, [
+            $cpOpts = [
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_TIMEOUT        => 6,
                 CURLOPT_HTTPHEADER     => ["Authorization: cpanel {$cpUser}:{$cpTok}"],
-            ]);
+            ];
+            if (!ini_get('curl.cainfo')) {
+                foreach (['C:\\xampp\\apache\\bin\\curl-ca-bundle.crt', 'C:\\xampp\\php\\extras\\ssl\\cacert.pem', '/etc/ssl/certs/ca-certificates.crt'] as $ca) {
+                    if (is_file($ca)) { $cpOpts[CURLOPT_CAINFO] = $ca; break; }
+                }
+            }
+            curl_setopt_array($ch, $cpOpts);
             $raw = @curl_exec($ch);
             $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
             unset($ch);
