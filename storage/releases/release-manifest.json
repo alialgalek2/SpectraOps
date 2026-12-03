@@ -1,7 +1,7 @@
 {
     "app": "SpectraOps Executive Commander",
     "version": "2026.12.step4",
-    "generated_at": "2026-12-03T08:26:23+00:00",
+    "generated_at": "2026-12-03T08:28:15+00:00",
     "migrations": {
         "2026_12_phase5_executive_commander.sql": "d80b60e0473773ef623dd5dc683a6d6dea0f57d5217eea82a22331d6bdb02bc6",
         "2026_12_phase5_executive_commander_sqlite.sql": "07c376816a10e8d225d02e0d5007027069dcd8b51c8c4b24ac06bf0503ead1af",
@@ -60,8 +60,8 @@
             "bytes": 75828
         },
         "src/Services/AiWorkforceView.php": {
-            "sha256": "a239a0335785e035aa0d0f9f2e2dad5bbcef3e04d148a9436a8cd8ab4df50035",
-            "bytes": 96285
+            "sha256": "3f980f5388b281f91d36990ff6ee0ded00b5997e720ef31869af97a2dcea22ac",
+            "bytes": 96224
         },
         "public/api/ai/router.php": {
             "sha256": "80dd37af6faa43d81c00b82fc33e28c40db0effa2850a4082e0770a6f3208aa7",

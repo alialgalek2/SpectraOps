@@ -898,9 +898,7 @@ class AiWorkforceView
               </section>
             </aside>
           </div>
-          <?php if (!$embed): ?>
         </div>
-          <?php endif; ?>
         <?php
         return (string)ob_get_clean();
     }
