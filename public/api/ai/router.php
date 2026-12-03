@@ -477,10 +477,60 @@ try {
 
     if ($route === 'connections/save' && $method === 'POST') {
         $provider = trim((string)($input['provider'] ?? ''));
-        $enabled = !empty($input['is_enabled']) ? 1 : 0;
+        $enabled = isset($input['is_enabled']) ? (!empty($input['is_enabled']) ? 1 : 0) : null;
         $nowExpr = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
-        $pdo->prepare("UPDATE ai_app_connections SET is_enabled = ?, updated_at = {$nowExpr} WHERE provider = ?")->execute([$enabled, $provider]);
+        if ($enabled === null) {
+            $pdo->prepare("UPDATE ai_app_connections SET is_enabled = CASE WHEN is_enabled = 1 THEN 0 ELSE 1 END, updated_at = {$nowExpr} WHERE provider = ?")->execute([$provider]);
+            $st = $pdo->prepare("SELECT is_enabled FROM ai_app_connections WHERE provider = ? LIMIT 1");
+            $st->execute([$provider]);
+            $enabled = (int)$st->fetchColumn();
+        } else {
+            $pdo->prepare("UPDATE ai_app_connections SET is_enabled = ?, updated_at = {$nowExpr} WHERE provider = ?")->execute([$enabled, $provider]);
+        }
         echo json_encode(['status' => 'success', 'data' => ['provider' => $provider, 'is_enabled' => $enabled]]);
+        exit;
+    }
+
+    if ($route === 'connections/email/save' && $method === 'POST') {
+        $soc = new SocialMediaService($pdo);
+        $res = $soc->updateEnvSettings([
+            'IMAP_HOST'        => $input['imap_host'] ?? '',
+            'IMAP_PORT'        => $input['imap_port'] ?? '',
+            'IMAP_USER'        => 'info@algaletech.com',
+            'IMAP_PASS'        => $input['imap_pass'] ?? '',
+            'SMTP_HOST'        => $input['smtp_host'] ?? '',
+            'SMTP_PORT'        => $input['smtp_port'] ?? '',
+            'SMTP_USER'        => 'info@algaletech.com',
+            'SMTP_FROM'        => 'info@algaletech.com',
+            'SMTP_PASS'        => $input['smtp_pass'] ?? '',
+            'CPANEL_HOST'      => $input['cpanel_host'] ?? '',
+            'CPANEL_USER'      => $input['cpanel_user'] ?? '',
+            'CPANEL_API_TOKEN' => $input['cpanel_api_token'] ?? '',
+        ]);
+        echo json_encode(['status' => 'success', 'data' => ['updated_keys' => $res['updated_keys'], 'readiness' => $soc->getChannelReadiness()]], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'connections/email/test' && $method === 'POST') {
+        $soc = new SocialMediaService($pdo);
+        $res = $soc->testEmailConnection();
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'connections/bridges/save' && $method === 'POST') {
+        $soc = new SocialMediaService($pdo);
+        $res = $soc->updateEnvSettings([
+            'GROQ_API_KEY'              => $input['groq_api_key'] ?? '',
+            'OPENROUTER_API_KEY'        => $input['openrouter_api_key'] ?? '',
+            'TELEGRAM_BOT_TOKEN'        => $input['telegram_bot_token'] ?? '',
+            'TELEGRAM_WEBHOOK_SECRET'   => $input['telegram_webhook_secret'] ?? '',
+            'WHATSAPP_PHONE_NUMBER_ID'  => $input['whatsapp_phone_number_id'] ?? '',
+            'META_WEBHOOK_VERIFY_TOKEN' => $input['meta_webhook_verify_token'] ?? '',
+            'COMPOSIO_API_KEY'          => $input['composio_api_key'] ?? '',
+            'WPVIBE_WEBHOOK_URL'        => $input['wpvibe_webhook_url'] ?? '',
+        ]);
+        echo json_encode(['status' => 'success', 'data' => ['updated_keys' => $res['updated_keys']]], JSON_UNESCAPED_SLASHES);
         exit;
     }
 
@@ -495,6 +545,20 @@ try {
     if ($route === 'mobile/devices/revoke' && $method === 'POST') {
         $mob = new MobileCommanderController($pdo);
         $res = $mob->revokeDevice((int)($input['device_id'] ?? 0));
+        echo json_encode(['status' => 'success', 'data' => $res]);
+        exit;
+    }
+
+    if ($route === 'mobile/devices/delete' && $method === 'POST') {
+        $mob = new MobileCommanderController($pdo);
+        $res = $mob->deleteDevice((int)($input['device_id'] ?? 0));
+        echo json_encode(['status' => 'success', 'data' => $res]);
+        exit;
+    }
+
+    if ($route === 'mobile/devices/purge-revoked' && $method === 'POST') {
+        $mob = new MobileCommanderController($pdo);
+        $res = $mob->purgeRevokedDevices();
         echo json_encode(['status' => 'success', 'data' => $res]);
         exit;
     }

@@ -1703,7 +1703,19 @@ class AiWorkforceView
           </div>
 
           <section class="panel" style="margin-top:16px;">
-            <div class="panel-head"><h2>Paired Mobile Devices</h2><small><?= count($devices) ?> total</small></div>
+            <div class="panel-head">
+              <h2>Paired Mobile Devices</h2>
+              <div class="btn-row">
+                <small><?= count($devices) ?> total</small>
+                <?php if ($isAdmin && !empty($devices)): ?>
+                  <form method="post" action="dashboard.php?page=ai_mobile" class="inline">
+                    <input type="hidden" name="action" value="ai_mob_purge_revoked">
+                    <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                    <button type="submit" class="btn btn-sm btn-ghost" data-confirm="Permanently delete all revoked mobile devices?">Clear Revoked</button>
+                  </form>
+                <?php endif; ?>
+              </div>
+            </div>
             <div class="table-wrap">
               <table class="table">
                 <thead>
@@ -1733,13 +1745,23 @@ class AiWorkforceView
                         <td class="mono"><?= so_e((string)($d['last_ip'] ?: '—')) ?></td>
                         <td><span class="pill <?= $pill ?>"><?= so_e($st) ?></span></td>
                         <td class="col-actions">
-                          <?php if ($isAdmin && $st !== 'revoked'): ?>
-                            <form method="post" action="dashboard.php?page=ai_mobile" class="inline">
-                              <input type="hidden" name="action" value="ai_mob_revoke">
-                              <input type="hidden" name="device_id" value="<?= (int)$d['id'] ?>">
-                              <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
-                              <button type="submit" class="btn btn-sm btn-danger" data-confirm="Revoke mobile API access for <?= so_e((string)$d['device_name']) ?>?">Revoke Access</button>
-                            </form>
+                          <?php if ($isAdmin): ?>
+                            <div class="btn-row">
+                              <?php if ($st !== 'revoked'): ?>
+                                <form method="post" action="dashboard.php?page=ai_mobile" class="inline">
+                                  <input type="hidden" name="action" value="ai_mob_revoke">
+                                  <input type="hidden" name="device_id" value="<?= (int)$d['id'] ?>">
+                                  <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                                  <button type="submit" class="btn btn-sm btn-warn" data-confirm="Revoke mobile API access for <?= so_e((string)$d['device_name']) ?>?">Revoke</button>
+                                </form>
+                              <?php endif; ?>
+                              <form method="post" action="dashboard.php?page=ai_mobile" class="inline">
+                                <input type="hidden" name="action" value="ai_mob_delete">
+                                <input type="hidden" name="device_id" value="<?= (int)$d['id'] ?>">
+                                <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                                <button type="submit" class="btn btn-sm btn-danger" data-confirm="Permanently delete mobile device <?= so_e((string)$d['device_name']) ?>?">Delete</button>
+                              </form>
+                            </div>
                           <?php endif; ?>
                         </td>
                       </tr>
@@ -1775,7 +1797,7 @@ class AiWorkforceView
         <section class="strip" aria-label="Connections summary">
           <div class="strip-item">
             <span class="strip-label"><span class="dot <?= ($imapOk && $smtpOk) ? 'dot-ok' : 'dot-warn' ?>"></span>Official Email</span>
-            <div class="strip-value <?= ($imapOk && $smtpOk) ? 'is-ok' : 'is-warn' ?>"><?= ($imapOk && $smtpOk) ? 'Ready' : 'Pending' ?></div>
+            <div class="strip-value <?= ($imapOk && $smtpOk) ? 'is-ok' : 'is-warn' ?>" id="conn-strip-email"><?= ($imapOk && $smtpOk) ? 'Ready' : 'Pending' ?></div>
             <div class="strip-sub">info@algaletech.com (IMAP <?= $imapOk ? 'ok' : 'off' ?> · SMTP <?= $smtpOk ? 'ok' : 'off' ?>)</div>
           </div>
           <div class="strip-item">
@@ -1801,14 +1823,14 @@ class AiWorkforceView
               <div class="panel-head">
                 <h2>Corporate Email · info@algaletech.com</h2>
                 <div class="btn-row">
-                  <span class="pill <?= $imapOk ? 'pill-ok' : 'pill-warn' ?>">IMAP: <?= $imapOk ? 'Configured' : 'Missing' ?></span>
-                  <span class="pill <?= $smtpOk ? 'pill-ok' : 'pill-warn' ?>">SMTP: <?= $smtpOk ? 'Configured' : 'Missing' ?></span>
-                  <span class="pill <?= $cpOk ? 'pill-ok' : 'pill-dead' ?>">cPanel: <?= $cpOk ? 'Configured' : 'Optional' ?></span>
+                  <span class="pill <?= $imapOk ? 'pill-ok' : 'pill-warn' ?>" id="conn-pill-imap">IMAP: <?= $imapOk ? 'Configured' : 'Missing' ?></span>
+                  <span class="pill <?= $smtpOk ? 'pill-ok' : 'pill-warn' ?>" id="conn-pill-smtp">SMTP: <?= $smtpOk ? 'Configured' : 'Missing' ?></span>
+                  <span class="pill <?= $cpOk ? 'pill-ok' : 'pill-dead' ?>" id="conn-pill-cpanel">cPanel: <?= $cpOk ? 'Configured' : 'Optional' ?></span>
                 </div>
               </div>
               <div class="panel-body">
                 <?php if ($isAdmin): ?>
-                  <form method="post" action="dashboard.php?page=ai_connections" class="stack" style="gap:10px;">
+                  <form method="post" action="dashboard.php?page=ai_connections" class="stack" style="gap:10px;" data-ajax-conn-form="email_save" data-conn-endpoint="api/ai/connections/email/save">
                     <input type="hidden" name="action" value="ai_conn_save_email">
                     <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
                     <div class="grid-2" style="gap:10px;">
@@ -1832,7 +1854,7 @@ class AiWorkforceView
                       <button type="submit" class="btn btn-primary btn-sm">Save Email Settings</button>
                     </div>
                   </form>
-                  <form method="post" action="dashboard.php?page=ai_connections" class="inline" style="margin-top:10px;">
+                  <form method="post" action="dashboard.php?page=ai_connections" class="inline" style="margin-top:10px;" data-ajax-conn-form="email_test" data-conn-endpoint="api/ai/connections/email/test">
                     <input type="hidden" name="action" value="ai_conn_test_email">
                     <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
                     <button type="submit" class="btn btn-sm"><?= so_icon('activity') ?>Test Email Connection</button>
@@ -1860,7 +1882,7 @@ class AiWorkforceView
                         <span class="cell-sub mono"><?= so_e((string)$conn['provider']) ?><?= !empty($conn['last_checked_at']) ? ' · checked ' . so_e((string)$conn['last_checked_at']) : '' ?></span>
                       </span>
                       <?php if ($isAdmin): ?>
-                        <form method="post" action="dashboard.php?page=ai_connections" class="inline">
+                        <form method="post" action="dashboard.php?page=ai_connections" class="inline" data-ajax-conn-form="bridge_toggle" data-conn-endpoint="api/ai/connections/save">
                           <input type="hidden" name="action" value="ai_cmd_toggle_connection">
                           <input type="hidden" name="return_page" value="ai_connections">
                           <input type="hidden" name="provider" value="<?= so_e((string)$conn['provider']) ?>">
@@ -1875,7 +1897,7 @@ class AiWorkforceView
                 </ul>
 
                 <?php if ($isAdmin): ?>
-                  <form method="post" action="dashboard.php?page=ai_connections" class="stack" style="gap:8px; padding-top:8px; border-top:1px solid var(--line);">
+                  <form method="post" action="dashboard.php?page=ai_connections" class="stack" style="gap:8px; padding-top:8px; border-top:1px solid var(--line);" data-ajax-conn-form="bridges_save" data-conn-endpoint="api/ai/connections/bridges/save">
                     <input type="hidden" name="action" value="ai_conn_save_bridges">
                     <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
                     <div class="grid-2" style="gap:8px;">
@@ -1906,7 +1928,7 @@ class AiWorkforceView
               <h2>Official Social Media Channels</h2>
               <div class="btn-row">
                 <?php if ($isAdmin): ?>
-                  <form method="post" action="dashboard.php?page=ai_connections" class="inline">
+                  <form method="post" action="dashboard.php?page=ai_connections" class="inline" data-ajax-conn-form="social_sync" data-conn-endpoint="api/ai/social/sync">
                     <input type="hidden" name="action" value="ai_social_sync">
                     <input type="hidden" name="return_page" value="ai_connections">
                     <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
@@ -1953,7 +1975,7 @@ class AiWorkforceView
                           <td class="mono"><?= so_e((string)($acc['last_synced_at'] ?: 'Never')) ?></td>
                           <td class="col-actions">
                             <?php if ($isAdmin && $st === 'connected'): ?>
-                              <form method="post" action="dashboard.php?page=ai_connections" class="inline">
+                              <form method="post" action="dashboard.php?page=ai_connections" class="inline" data-ajax-conn-form="social_disconnect" data-conn-endpoint="api/ai/social/accounts/disconnect">
                                 <input type="hidden" name="action" value="ai_social_disconnect">
                                 <input type="hidden" name="return_page" value="ai_connections">
                                 <input type="hidden" name="account_id" value="<?= (int)$acc['id'] ?>">
@@ -1970,7 +1992,7 @@ class AiWorkforceView
               </div>
 
               <?php if ($isAdmin): ?>
-                <form method="post" action="dashboard.php?page=ai_connections" class="btn-row" style="flex-wrap:wrap; gap:8px; padding-top:8px; border-top:1px solid var(--line);">
+                <form method="post" action="dashboard.php?page=ai_connections" class="btn-row" style="flex-wrap:wrap; gap:8px; padding-top:8px; border-top:1px solid var(--line);" data-ajax-conn-form="social_connect" data-conn-endpoint="api/ai/social/accounts/save">
                   <input type="hidden" name="action" value="ai_social_connect">
                   <input type="hidden" name="return_page" value="ai_connections">
                   <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">

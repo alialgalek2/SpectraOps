@@ -250,6 +250,51 @@ class CommanderToolRegistry
                 ],
                 'required' => ['filename', 'content'],
             ]),
+            $this->fn('delete_paired_device', 'Permanently delete a paired mobile device by device_id or all revoked devices.', [
+                'type' => 'object',
+                'properties' => [
+                    'device_id'   => ['type' => 'integer'],
+                    'all_revoked' => ['type' => 'boolean'],
+                ],
+            ]),
+            $this->fn('delete_ticket', 'Permanently delete a support ticket by ticket_id or all resolved/closed tickets.', [
+                'type' => 'object',
+                'properties' => [
+                    'ticket_id'    => ['type' => 'integer'],
+                    'all_resolved' => ['type' => 'boolean'],
+                ],
+            ]),
+            $this->fn('delete_error_log', 'Permanently delete a fleet error log by error_id or all resolved error logs.', [
+                'type' => 'object',
+                'properties' => [
+                    'error_id'     => ['type' => 'integer'],
+                    'all_resolved' => ['type' => 'boolean'],
+                ],
+            ]),
+            $this->fn('delete_fleet_deployment', 'Permanently delete a fleet deployment by deployment_id.', [
+                'type' => 'object',
+                'properties' => ['deployment_id' => ['type' => 'integer']],
+                'required' => ['deployment_id'],
+            ]),
+            $this->fn('delete_license_or_order', 'Permanently delete a license (central_licenses) or store order (central_store_orders) by id.', [
+                'type' => 'object',
+                'properties' => [
+                    'type' => ['type' => 'string', 'enum' => ['license', 'order']],
+                    'id'   => ['type' => 'integer'],
+                ],
+                'required' => ['type', 'id'],
+            ]),
+            $this->fn('delete_connection_channel', 'Permanently delete a social/integration channel record by account_id.', [
+                'type' => 'object',
+                'properties' => ['account_id' => ['type' => 'integer']],
+                'required' => ['account_id'],
+            ]),
+            $this->fn('purge_stale_records', 'Bulk-clean stale records across revoked_devices, resolved_tickets, resolved_errors, and acknowledged_alerts.', [
+                'type' => 'object',
+                'properties' => [
+                    'targets' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['revoked_devices', 'resolved_tickets', 'resolved_errors', 'acknowledged_alerts']]],
+                ],
+            ]),
         ];
     }
 
@@ -296,6 +341,13 @@ class CommanderToolRegistry
             'list_uploaded_files'       => ['ok' => true, 'files' => (new CommanderFileService($this->pdo))->listFiles((int)($args['limit'] ?? 40), isset($args['folder']) ? (string)$args['folder'] : null)],
             'rearrange_commander_files' => (new CommanderFileService($this->pdo))->rearrangeFiles(is_array($args['file_ids'] ?? null) ? $args['file_ids'] : [], (string)($args['target_folder'] ?? 'organized'), (string)($args['rename_pattern'] ?? ''), isset($args['notes']) ? (string)$args['notes'] : null),
             'export_transformed_file'   => (new CommanderFileService($this->pdo))->exportTransformedArtifact((string)($args['filename'] ?? 'export.txt'), (string)($args['content'] ?? ''), (string)($args['folder'] ?? 'exports')),
+            'delete_paired_device'      => $this->deletePairedDevice($args),
+            'delete_ticket'             => $this->deleteTicketRecord($args),
+            'delete_error_log'          => $this->deleteErrorLogRecord($args),
+            'delete_fleet_deployment'   => $this->deleteFleetDeployment((int)($args['deployment_id'] ?? 0)),
+            'delete_license_or_order'   => $this->deleteLicenseOrOrder((string)($args['type'] ?? 'license'), (int)($args['id'] ?? 0)),
+            'delete_connection_channel' => $this->deleteConnectionChannel((int)($args['account_id'] ?? 0)),
+            'purge_stale_records'       => $this->purgeStaleRecords(is_array($args['targets'] ?? null) ? $args['targets'] : []),
             default                     => ['ok' => false, 'error' => "Unknown tool: {$toolName}"],
         };
     }
@@ -988,6 +1040,97 @@ class CommanderToolRegistry
                 'parameters'  => $parameters,
             ],
         ];
+    }
+
+    private function deletePairedDevice(array $args): array
+    {
+        if (!empty($args['all_revoked'])) {
+            $st = $this->pdo->prepare("DELETE FROM ai_mobile_devices WHERE status = 'revoked'");
+            $st->execute();
+            return ['ok' => true, 'deleted_count' => $st->rowCount(), 'scope' => 'revoked_devices'];
+        }
+        $id = (int)($args['device_id'] ?? 0);
+        if ($id <= 0) return ['ok' => false, 'error' => 'device_id or all_revoked=true is required.'];
+        $st = $this->pdo->prepare("DELETE FROM ai_mobile_devices WHERE id = ?");
+        $st->execute([$id]);
+        return ['ok' => true, 'deleted_count' => $st->rowCount(), 'deleted_id' => $id];
+    }
+
+    private function deleteTicketRecord(array $args): array
+    {
+        if (!empty($args['all_resolved'])) {
+            $st = $this->pdo->prepare("DELETE FROM central_support_tickets WHERE status IN ('resolved', 'closed')");
+            $st->execute();
+            return ['ok' => true, 'deleted_count' => $st->rowCount(), 'scope' => 'resolved_tickets'];
+        }
+        $id = (int)($args['ticket_id'] ?? 0);
+        if ($id <= 0) return ['ok' => false, 'error' => 'ticket_id or all_resolved=true is required.'];
+        $st = $this->pdo->prepare("DELETE FROM central_support_tickets WHERE id = ?");
+        $st->execute([$id]);
+        return ['ok' => true, 'deleted_count' => $st->rowCount(), 'deleted_id' => $id];
+    }
+
+    private function deleteErrorLogRecord(array $args): array
+    {
+        if (!empty($args['all_resolved'])) {
+            $st = $this->pdo->prepare("DELETE FROM central_error_logs WHERE status = 'resolved' OR resolved = 1");
+            $st->execute();
+            return ['ok' => true, 'deleted_count' => $st->rowCount(), 'scope' => 'resolved_errors'];
+        }
+        $id = (int)($args['error_id'] ?? 0);
+        if ($id <= 0) return ['ok' => false, 'error' => 'error_id or all_resolved=true is required.'];
+        $st = $this->pdo->prepare("DELETE FROM central_error_logs WHERE id = ?");
+        $st->execute([$id]);
+        return ['ok' => true, 'deleted_count' => $st->rowCount(), 'deleted_id' => $id];
+    }
+
+    private function deleteFleetDeployment(int $id): array
+    {
+        if ($id <= 0) return ['ok' => false, 'error' => 'deployment_id is required.'];
+        $st = $this->pdo->prepare("DELETE FROM central_deployments WHERE id = ?");
+        $st->execute([$id]);
+        return ['ok' => true, 'deleted_count' => $st->rowCount(), 'deleted_id' => $id];
+    }
+
+    private function deleteLicenseOrOrder(string $type, int $id): array
+    {
+        if ($id <= 0) return ['ok' => false, 'error' => 'Valid id is required.'];
+        $table = $type === 'order' ? 'central_store_orders' : 'central_licenses';
+        $st = $this->pdo->prepare("DELETE FROM {$table} WHERE id = ?");
+        $st->execute([$id]);
+        return ['ok' => true, 'type' => $type, 'deleted_count' => $st->rowCount(), 'deleted_id' => $id];
+    }
+
+    private function deleteConnectionChannel(int $id): array
+    {
+        if ($id <= 0) return ['ok' => false, 'error' => 'account_id is required.'];
+        $st = $this->pdo->prepare("DELETE FROM ai_social_accounts WHERE id = ?");
+        $st->execute([$id]);
+        return ['ok' => true, 'deleted_count' => $st->rowCount(), 'deleted_id' => $id];
+    }
+
+    private function purgeStaleRecords(array $targets): array
+    {
+        if (empty($targets)) {
+            $targets = ['revoked_devices', 'resolved_tickets', 'resolved_errors', 'acknowledged_alerts'];
+        }
+        $counts = [];
+        foreach ($targets as $t) {
+            try {
+                if ($t === 'revoked_devices') {
+                    $counts[$t] = $this->pdo->exec("DELETE FROM ai_mobile_devices WHERE status = 'revoked'");
+                } elseif ($t === 'resolved_tickets') {
+                    $counts[$t] = $this->pdo->exec("DELETE FROM central_support_tickets WHERE status IN ('resolved', 'closed')");
+                } elseif ($t === 'resolved_errors') {
+                    $counts[$t] = $this->pdo->exec("DELETE FROM central_error_logs WHERE status = 'resolved' OR resolved = 1");
+                } elseif ($t === 'acknowledged_alerts') {
+                    $counts[$t] = $this->pdo->exec("DELETE FROM ai_mobile_alerts WHERE is_acknowledged = 1");
+                }
+            } catch (\Throwable) {
+                $counts[$t] = 0;
+            }
+        }
+        return ['ok' => true, 'purged' => $counts];
     }
 
     private function nowExpr(): string

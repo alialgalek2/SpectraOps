@@ -94,6 +94,24 @@ try {
         exit;
     }
 
+    if ($route === 'module' && $method === 'GET') {
+        $name = (string)($_GET['name'] ?? 'fleet');
+        echo json_encode(['status' => 'success', 'data' => $ctrl->getModuleData($name)], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'record/delete' && $method === 'POST') {
+        $res = $ctrl->deleteRecord((string)($input['entity'] ?? ''), (int)($input['id'] ?? 0));
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'module/action' && $method === 'POST') {
+        $res = $ctrl->runModuleAction((string)($input['action'] ?? ''), $input);
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
     http_response_code(404);
     echo json_encode(['status' => 'error', 'message' => 'Unknown Mobile Commander API route.']);
 } catch (\Throwable $e) {

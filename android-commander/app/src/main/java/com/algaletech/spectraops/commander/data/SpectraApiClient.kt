@@ -218,4 +218,18 @@ class SpectraApiClient(private val store: TokenStore) {
             }
         }
     }
+
+    suspend fun getModule(name: String): JSONObject =
+        request("GET", "module?name=${java.net.URLEncoder.encode(name, "UTF-8")}")
+
+    suspend fun deleteRecord(entity: String, id: Int): JSONObject =
+        request("POST", "record/delete", JSONObject().apply {
+            put("entity", entity)
+            put("id", id)
+        })
+
+    suspend fun runModuleAction(action: String, payload: JSONObject = JSONObject()): JSONObject {
+        payload.put("action", action)
+        return request("POST", "module/action", payload)
+    }
 }

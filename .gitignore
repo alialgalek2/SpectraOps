@@ -81,3 +81,7 @@ test_*.txt
 android-commander/.gradle/
 android-commander/build/
 android-commander/app/build/
+
+# Android release keystore
+*.jks
+*.keystore

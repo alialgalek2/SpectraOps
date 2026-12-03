@@ -83,6 +83,19 @@ class MobileCommanderController
         return ['ok' => true, 'device_id' => $deviceId, 'status' => 'revoked'];
     }
 
+    public function deleteDevice(int $deviceId): array
+    {
+        $this->pdo->prepare("DELETE FROM ai_mobile_devices WHERE id = ?")->execute([$deviceId]);
+        return ['ok' => true, 'device_id' => $deviceId, 'deleted' => true];
+    }
+
+    public function purgeRevokedDevices(): array
+    {
+        $st = $this->pdo->prepare("DELETE FROM ai_mobile_devices WHERE status = 'revoked'");
+        $st->execute();
+        return ['ok' => true, 'deleted_count' => $st->rowCount()];
+    }
+
     public function listDevices(): array
     {
         return $this->pdo->query("
@@ -96,11 +109,11 @@ class MobileCommanderController
     {
         $path = dirname(__DIR__, 2) . '/storage/releases/SpectraOps-Commander.apk';
         if (!is_file($path)) {
-            return ['exists' => false, 'version' => 'v1.0.0', 'size_bytes' => 0, 'sha256' => null, 'path' => $path];
+            return ['exists' => false, 'version' => 'v1.0.2', 'size_bytes' => 0, 'sha256' => null, 'path' => $path];
         }
         return [
             'exists'     => true,
-            'version'    => 'v1.0.0',
+            'version'    => 'v1.0.2',
             'size_bytes' => (int)filesize($path),
             'sha256'     => hash_file('sha256', $path) ?: null,
             'path'       => $path,
@@ -287,6 +300,139 @@ class MobileCommanderController
             $this->pdo->prepare("UPDATE ai_mobile_devices SET last_alert_cursor_id = ? WHERE id = ?")->execute([$maxId, $deviceId]);
         }
         return ['ok' => true, 'alerts' => $alerts];
+    }
+
+    public function getModuleData(string $name): array
+    {
+        $name = strtolower(trim($name));
+        $q = fn(string $sql): array => $this->safeQuery($sql);
+        return match ($name) {
+            'briefings' => ['ok' => true, 'items' => $q("SELECT id, briefing_date, what_came_in, what_went_out, needs_your_yes, created_at FROM ai_briefings ORDER BY briefing_date DESC LIMIT 14")],
+            'agents'    => ['ok' => true, 'items' => $q("SELECT id, slug, name, model, status, daily_token_limit, requires_approval, last_run_at FROM ai_agents ORDER BY id ASC")],
+            'knowledge' => [
+                'ok'       => true,
+                'memories' => $q("SELECT id, scope, category, entity_key, summary, importance, is_active, is_core FROM ai_persistent_memory ORDER BY is_core DESC, importance DESC, id DESC LIMIT 40"),
+                'files'    => (new CommanderFileService($this->pdo))->listFiles(30),
+            ],
+            'finance'   => [
+                'ok'       => true,
+                'invoices' => $q("SELECT id, invoice_number, client_name, amount, currency, status, due_date FROM ai_invoices ORDER BY id DESC LIMIT 30"),
+                'receipts' => $q("SELECT id, invoice_id, channel, amount, currency, verification_status, created_at FROM ai_payment_receipts ORDER BY id DESC LIMIT 20"),
+            ],
+            'growth'    => [
+                'ok'       => true,
+                'calendar' => $q("SELECT id, platform, title, status, scheduled_for FROM ai_content_calendar ORDER BY id DESC LIMIT 25"),
+                'leads'    => $q("SELECT id, source_channel, lead_name, intent_score, status, created_at FROM ai_marketing_leads ORDER BY id DESC LIMIT 25"),
+            ],
+            'delivery'  => [
+                'ok'       => true,
+                'projects' => $q("SELECT id, project_code, client_name, stage, qa_status, updated_at FROM ai_delivery_projects ORDER BY id DESC LIMIT 25"),
+                'sops'     => $q("SELECT id, title, lang, updated_at FROM ai_knowledge_base WHERE category = 'sop' AND is_active = 1 ORDER BY id DESC LIMIT 20"),
+            ],
+            'connections' => [
+                'ok'        => true,
+                'readiness' => (new SocialMediaService($this->pdo))->getChannelReadiness(),
+                'social'    => (new SocialMediaService($this->pdo))->listAccounts(),
+                'bridges'   => $q("SELECT id, provider, display_name, is_enabled, last_checked_at FROM ai_app_connections ORDER BY id ASC"),
+            ],
+            'licenses'  => ['ok' => true, 'items' => $q("SELECT l.id, l.license_key, l.client_name, l.license_type, l.status, l.expires_at, p.product_name FROM central_licenses l LEFT JOIN central_products p ON l.product_id = p.id ORDER BY l.id DESC LIMIT 40")],
+            'orders'    => ['ok' => true, 'items' => $q("SELECT id, order_number, customer_name, customer_email, product_slug, status, amount, currency, created_at FROM central_store_orders ORDER BY id DESC LIMIT 40")],
+            'fleet'     => ['ok' => true, 'items' => $q("SELECT d.id, d.client_name, d.deployment_domain, d.current_version, d.status, d.last_heartbeat_at, p.product_name FROM central_deployments d LEFT JOIN central_products p ON d.product_id = p.id ORDER BY d.id DESC LIMIT 50")],
+            'metrics'   => [
+                'ok'    => true,
+                'pulse' => (new CommanderToolRegistry($this->pdo))->getExecutivePulse()['pulse'] ?? [],
+                'runs'  => $q("SELECT id, run_source, tasks_completed, tasks_failed, duration_ms, status, created_at FROM ai_cloud_worker_runs ORDER BY id DESC LIMIT 15"),
+            ],
+            'errors'    => ['ok' => true, 'items' => $q("SELECT e.id, e.error_level, e.error_message, e.file_path, e.line_number, e.status, e.occurrences, e.last_seen_at, d.client_name FROM central_error_logs e LEFT JOIN central_deployments d ON e.deployment_id = d.id ORDER BY e.id DESC LIMIT 50")],
+            'tickets'   => ['ok' => true, 'items' => $q("SELECT t.id, t.ticket_reference, t.subject, t.priority, t.status, t.requester_name, t.created_at, d.client_name FROM central_support_tickets t LEFT JOIN central_deployments d ON t.deployment_id = d.id ORDER BY t.id DESC LIMIT 50")],
+            'releases'  => ['ok' => true, 'items' => $q("SELECT r.id, r.version, r.changelog, r.package_filename, r.is_active, r.released_at, p.product_name FROM central_releases r LEFT JOIN central_products p ON r.product_id = p.id ORDER BY r.id DESC LIMIT 30")],
+            'hotfix'    => ['ok' => true, 'items' => $q("SELECT id, error_id, status, root_cause, new_version, created_at FROM ai_hotfix_drafts ORDER BY id DESC LIMIT 25")],
+            'products'  => ['ok' => true, 'items' => $q("SELECT id, product_slug, product_code, product_name, latest_version FROM central_products ORDER BY id ASC")],
+            'models'    => [
+                'ok'           => true,
+                'active_brain' => (new ExecutiveCommanderService($this->pdo, $this->llmTransport))->getActiveBrain(),
+                'items'        => (new ExecutiveCommanderService($this->pdo, $this->llmTransport))->listModels(),
+            ],
+            default => throw new RuntimeException("Unknown module: {$name}", 400),
+        };
+    }
+
+    public function deleteRecord(string $entity, int $id): array
+    {
+        if ($id <= 0) {
+            throw new RuntimeException('Valid record id is required.', 400);
+        }
+        $tableMap = [
+            'error'          => 'central_error_logs',
+            'ticket'         => 'central_support_tickets',
+            'deployment'     => 'central_deployments',
+            'license'        => 'central_licenses',
+            'order'          => 'central_store_orders',
+            'release'        => 'central_releases',
+            'product'        => 'central_products',
+            'memory'         => 'ai_persistent_memory',
+            'file'           => 'ai_commander_files',
+            'social_account' => 'ai_social_accounts',
+            'workflow'       => 'ai_commander_workflows',
+            'hotfix'         => 'ai_hotfix_drafts',
+        ];
+        if (!isset($tableMap[$entity])) {
+            throw new RuntimeException("Unsupported entity: {$entity}", 400);
+        }
+        $st = $this->pdo->prepare("DELETE FROM {$tableMap[$entity]} WHERE id = ?");
+        $st->execute([$id]);
+        return ['ok' => true, 'entity' => $entity, 'deleted_id' => $id, 'deleted_count' => $st->rowCount()];
+    }
+
+    public function runModuleAction(string $action, array $input): array
+    {
+        $now = $this->nowExpr();
+        return match ($action) {
+            'toggle_agent'      => (new AiWorkforceService($this->pdo))->toggleAgent((int)($input['id'] ?? 0)),
+            'trigger_briefing'  => ['ok' => true, 'task_id' => (new AiWorkforceService($this->pdo))->triggerBriefing('mobile')],
+            'run_collections'   => (new AiWorkforceService($this->pdo))->runCollectionsSweep(),
+            'sync_social'       => (new SocialMediaService($this->pdo))->syncEngagement(),
+            'save_social'       => (new SocialMediaService($this->pdo))->connectAccount($input),
+            'toggle_connection' => $this->toggleAppConnection((string)($input['provider'] ?? '')),
+            'save_memory'       => (new CommanderToolRegistry($this->pdo))->savePersistentMemory($input, 0),
+            'save_model'        => (new ExecutiveCommanderService($this->pdo, $this->llmTransport))->saveModel($input),
+            'toggle_model'      => (new ExecutiveCommanderService($this->pdo, $this->llmTransport))->toggleModel((int)($input['id'] ?? 0)),
+            'resolve_ticket'    => $this->updateTicketQuick((int)($input['id'] ?? 0), (string)($input['status'] ?? 'resolved')),
+            'resolve_error'     => $this->resolveErrorQuick((int)($input['id'] ?? 0)),
+            'run_hotfix_scan'   => (new CommanderToolRegistry($this->pdo))->executeTool('trigger_ai_hotfix_scan', ['error_id' => (int)($input['error_id'] ?? 0)]),
+            default             => throw new RuntimeException("Unknown module action: {$action}", 400),
+        };
+    }
+
+    private function safeQuery(string $sql): array
+    {
+        try {
+            return $this->pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    private function toggleAppConnection(string $provider): array
+    {
+        $now = $this->nowExpr();
+        $this->pdo->prepare("UPDATE ai_app_connections SET is_enabled = CASE WHEN is_enabled = 1 THEN 0 ELSE 1 END, updated_at = {$now} WHERE provider = ?")->execute([$provider]);
+        return ['ok' => true, 'provider' => $provider];
+    }
+
+    private function updateTicketQuick(int $id, string $status): array
+    {
+        $st = in_array($status, ['open', 'in_progress', 'resolved', 'closed'], true) ? $status : 'resolved';
+        $now = $this->nowExpr();
+        $this->pdo->prepare("UPDATE central_support_tickets SET status = ?, updated_at = {$now} WHERE id = ?")->execute([$st, $id]);
+        return ['ok' => true, 'id' => $id, 'status' => $st];
+    }
+
+    private function resolveErrorQuick(int $id): array
+    {
+        $now = $this->nowExpr();
+        $this->pdo->prepare("UPDATE central_error_logs SET status = 'resolved', resolved = 1, resolved_at = {$now} WHERE id = ?")->execute([$id]);
+        return ['ok' => true, 'id' => $id, 'status' => 'resolved'];
     }
 
     private function nowExpr(): string

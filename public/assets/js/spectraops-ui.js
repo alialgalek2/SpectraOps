@@ -514,6 +514,81 @@
   document.addEventListener('submit', function (e) {
     var f = e.target;
     if (!f || (f.method || '').toLowerCase() !== 'post') return;
+    if (f.hasAttribute('data-ajax-conn-form')) {
+      e.preventDefault();
+      var kind = f.getAttribute('data-ajax-conn-form');
+      var ep = f.getAttribute('data-conn-endpoint') || '';
+      var subBtn = f.querySelector('button[type=submit], button:not([type])');
+      if (subBtn) subBtn.setAttribute('aria-busy', 'true');
+      var fd = new FormData(f);
+      var payload = {};
+      fd.forEach(function (v, k) { payload[k] = v; });
+      SO.fetchWithCsrf(ep, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, json: j }; }); })
+        .then(function (res) {
+          if (subBtn) subBtn.removeAttribute('aria-busy');
+          if (!res.ok || !res.json || res.json.status !== 'success') {
+            SO.toast((res.json && res.json.message) ? res.json.message : 'Save failed');
+            return;
+          }
+          var d = res.json.data || {};
+          if (kind === 'email_save') {
+            f.querySelectorAll('input[type=password]').forEach(function (inp) {
+              if (inp.value) { inp.value = ''; inp.placeholder = '•••••••• (configured)'; }
+            });
+            var em = d.readiness && d.readiness.channels ? d.readiness.channels.email_info_algaletech : null;
+            if (em) {
+              var setPill = function (id, ok, lbl) {
+                var el = document.getElementById(id);
+                if (!el) return;
+                el.className = 'pill ' + (ok ? 'pill-ok' : 'pill-warn');
+                el.textContent = lbl + ': ' + (ok ? 'Configured' : 'Missing');
+              };
+              setPill('conn-pill-imap', em.imap === 'configured', 'IMAP');
+              setPill('conn-pill-smtp', em.smtp === 'configured', 'SMTP');
+              setPill('conn-pill-cpanel', em.cpanel === 'configured', 'cPanel');
+              var stEl = document.getElementById('conn-strip-email');
+              if (stEl) {
+                var ready = em.imap === 'configured' && em.smtp === 'configured';
+                stEl.className = 'strip-value ' + (ready ? 'is-ok' : 'is-warn');
+                stEl.textContent = ready ? 'Ready' : 'Pending';
+              }
+            }
+            SO.toast('Email settings saved (' + ((d.updated_keys || []).length) + ' key(s) updated)');
+          } else if (kind === 'email_test') {
+            var r = d.results || {};
+            SO.toast('Email test — IMAP: ' + (r.imap || '?') + ' | SMTP: ' + (r.smtp || '?') + ' | cPanel: ' + (r.cpanel || '?'));
+          } else if (kind === 'bridges_save') {
+            f.querySelectorAll('input[type=password]').forEach(function (inp) {
+              if (inp.value) { inp.value = ''; inp.placeholder = '•••••••• (set)'; }
+            });
+            SO.toast('AI & Bridge keys updated (' + ((d.updated_keys || []).length) + ' key(s))');
+          } else if (kind === 'bridge_toggle') {
+            var on = !!Number(d.is_enabled);
+            if (subBtn) {
+              subBtn.className = 'btn btn-sm ' + (on ? 'btn-ghost' : 'btn-primary');
+              subBtn.textContent = on ? 'Disable' : 'Enable';
+            }
+            SO.toast((d.provider || 'Connector') + (on ? ' enabled' : ' disabled'));
+          } else if (kind === 'social_connect') {
+            f.querySelectorAll('input[type=password]').forEach(function (inp) { inp.value = ''; });
+            SO.toast('Connected ' + (d.platform || 'social') + ' channel (#' + (d.account_id || '') + ')');
+          } else if (kind === 'social_disconnect') {
+            var row = f.closest('tr');
+            if (row) row.remove();
+            SO.toast('Social channel disconnected');
+          } else if (kind === 'social_sync') {
+            SO.toast('Synced ' + (d.posts_synced || 0) + ' post(s), ' + (d.leads_captured || 0) + ' lead(s)');
+          }
+        }).catch(function () {
+          if (subBtn) subBtn.removeAttribute('aria-busy');
+          SO.toast('Request failed');
+        });
+      return;
+    }
     if (f.id === 'cmd-form') {
       var ci = document.getElementById('cmd-input');
       var cf = document.getElementById('cmd-file-input');

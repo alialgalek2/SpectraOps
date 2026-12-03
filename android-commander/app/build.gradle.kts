@@ -12,14 +12,31 @@ android {
         applicationId = "com.algaletech.spectraops.commander"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
+    }
+
+    signingConfigs {
+        create("release") {
+            val ks = file("spectraops-release.jks")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = System.getenv("SPECTRA_KEYSTORE_PASS") ?: "SpectraOps2026!"
+                keyAlias = "spectraops"
+                keyPassword = System.getenv("SPECTRA_KEYSTORE_PASS") ?: "SpectraOps2026!"
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = if (file("spectraops-release.jks").exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

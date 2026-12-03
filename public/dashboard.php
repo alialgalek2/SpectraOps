@@ -480,6 +480,12 @@ if (isset($_GET['delete_ticket'])) {
     exit;
 }
 
+if (isset($_GET['purge_resolved_tickets'])) {
+    $pdo->exec("DELETE FROM central_support_tickets WHERE status IN ('resolved', 'closed')");
+    header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?') . '?page=tickets&status=resolved_tickets_purged');
+    exit;
+}
+
 // 4. Delete Published Release & Remove Physical ZIP File
 if (isset($_GET['delete_release'])) {
     $relId = (int)$_GET['delete_release'];
@@ -1375,7 +1381,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
         'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop' => 'ai_delivery',
         'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_memory', 'ai_cmd_edit_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_save_model', 'ai_cmd_toggle_model', 'ai_cmd_delete_model', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection', 'ai_cmd_upload_file' => (($_POST['return_page'] ?? $_GET['page'] ?? '') === 'ai_connections' ? 'ai_connections' : (($_GET['page'] ?? $_POST['return_page'] ?? '') === 'overview' ? 'overview' : 'ai_commander')),
         'ai_conn_save_email', 'ai_conn_test_email', 'ai_conn_save_bridges' => 'ai_connections',
-        'ai_mob_pair_create', 'ai_mob_revoke' => 'ai_mobile',
+        'ai_mob_pair_create', 'ai_mob_revoke', 'ai_mob_delete', 'ai_mob_purge_revoked' => 'ai_mobile',
         default => 'ai_briefing',
     };
     if ($uRole !== 'admin') {
@@ -1620,6 +1626,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
             $devId = (int)($_POST['device_id'] ?? 0);
             $mob->revokeDevice($devId);
             $_SESSION['flash_feedback'] = ['msg' => "Device #{$devId} access revoked.", 'type' => 'info'];
+        } elseif ($aiAction === 'ai_mob_delete') {
+            $mob = new MobileCommanderController($pdo);
+            $devId = (int)($_POST['device_id'] ?? 0);
+            $mob->deleteDevice($devId);
+            $_SESSION['flash_feedback'] = ['msg' => "Mobile device #{$devId} permanently deleted.", 'type' => 'info'];
+        } elseif ($aiAction === 'ai_mob_purge_revoked') {
+            $mob = new MobileCommanderController($pdo);
+            $res = $mob->purgeRevokedDevices();
+            $_SESSION['flash_feedback'] = ['msg' => "Removed {$res['deleted_count']} revoked mobile device(s).", 'type' => 'info'];
         } elseif ($aiAction === 'ai_social_connect') {
             $soc = new SocialMediaService($pdo);
             $res = $soc->connectAccount($_POST);
@@ -3219,6 +3234,9 @@ if ($filterStatus !== 'all') {
   </div>
   <span class="toolbar-spacer"></span>
   <span class="result-count"><?= count($errorLogs ?? []) ?> incidents</span>
+  <?php if ($isAdmin && !empty($errorLogs)): ?>
+    <a class="btn btn-sm btn-ghost" href="?purge_resolved_errors=1&page=errors" data-confirm="Permanently delete all resolved error logs?">Clear Resolved</a>
+  <?php endif; ?>
 </div>
 
 <div class="table-wrap">
@@ -3272,6 +3290,9 @@ if ($filterStatus !== 'all') {
             <td class="col-actions">
               <div class="row-actions">
                 <button type="button" class="btn btn-sm" data-err-open data-err="<?= so_e(json_encode($errPayload, JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP)) ?>" data-clear-href="?delete_error=<?= (int)$err['id'] ?>&page=errors">View trace</button>
+                <?php if ($isAdmin): ?>
+                  <a class="btn btn-sm btn-danger" href="?delete_error=<?= (int)$err['id'] ?>&page=errors" data-confirm="Permanently delete error log #<?= (int)$err['id'] ?>?">Delete</a>
+                <?php endif; ?>
               </div>
             </td>
           </tr>
@@ -3292,6 +3313,9 @@ if ($filterStatus !== 'all') {
   </div>
   <span class="toolbar-spacer"></span>
   <span class="result-count"><?= count($tickets ?? []) ?> tickets</span>
+  <?php if ($isAdmin && !empty($tickets)): ?>
+    <a class="btn btn-sm btn-ghost" href="?purge_resolved_tickets=1&page=tickets" data-confirm="Permanently delete all resolved and closed tickets?">Clear Resolved</a>
+  <?php endif; ?>
 </div>
 
 <div class="table-wrap">
@@ -3340,6 +3364,9 @@ if ($filterStatus !== 'all') {
                   <a class="btn btn-sm btn-ghost" href="?resolve_ticket=<?= urlencode($tRef) ?>&status=closed&page=tickets">Close</a>
                 <?php else: ?>
                   <a class="btn btn-sm btn-ghost" href="?resolve_ticket=<?= urlencode($tRef) ?>&status=open&page=tickets">Reopen</a>
+                <?php endif; ?>
+                <?php if ($isAdmin): ?>
+                  <a class="btn btn-sm btn-danger" href="?delete_ticket=<?= (int)$t['id'] ?>&page=tickets" data-confirm="Permanently delete ticket #<?= (int)$t['id'] ?>?">Delete</a>
                 <?php endif; ?>
               </div>
             </td>

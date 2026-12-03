@@ -183,13 +183,34 @@ fun CommanderScreen(
         rec.startListening(intent)
     }
 
-    val brains = listOf(
-        "auto" to "Auto (Smart Router)",
-        "openai/gpt-oss-120b" to "GPT-OSS 120B",
-        "qwen/qwen3.8-27b" to "Qwen 3.8 27B",
-        "openai/gpt-oss-20b" to "GPT-OSS 20B",
-        "openrouter/google/gemma-4-27b-it:free" to "Gemma 4 27B (Free)"
-    )
+    var brains by remember {
+        mutableStateOf(
+            listOf(
+                "auto" to "Auto (Smart Router)",
+                "openai/gpt-oss-120b" to "GPT-OSS 120B",
+                "qwen/qwen3.8-27b" to "Qwen 3.8 27B",
+                "openai/gpt-oss-20b" to "GPT-OSS 20B",
+                "openrouter/google/gemma-4-27b-it:free" to "Gemma 4 27B (Free)"
+            )
+        )
+    }
+    LaunchedEffect(Unit) {
+        runCatching { api.getModule("models") }.onSuccess { res ->
+            val arr = res.optJSONArray("items")
+            if (arr != null && arr.length() > 0) {
+                val dyn = mutableListOf("auto" to "Auto (Smart Router)")
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    if (m.optInt("is_enabled", 1) == 1) {
+                        dyn.add(m.optString("model_key") to "${m.optString("display_name")} · ${m.optString("tier")}")
+                    }
+                }
+                brains = dyn
+            }
+            val srvBrain = res.optString("active_brain")
+            if (srvBrain.isNotBlank()) activeBrain = srvBrain
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
         // Jarvis HUD Status Header
