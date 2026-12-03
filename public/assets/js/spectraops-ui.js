@@ -418,6 +418,22 @@
     }
     if (t.closest('[data-close]')) { e.preventDefault(); SO.close(t.closest('.overlay')); return; }
     if (t.classList && t.classList.contains('overlay')) { SO.close(t); return; }
+    var grpBtn = t.closest('[data-sidebar-group-toggle]');
+    if (grpBtn) {
+      e.preventDefault();
+      var grpId = grpBtn.getAttribute('data-sidebar-group-toggle');
+      var grpEl = grpId ? document.getElementById(grpId) : null;
+      if (grpEl) {
+        var collapsed = grpEl.classList.toggle('is-collapsed');
+        grpBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        try {
+          var saved = JSON.parse(localStorage.getItem('so_rail_groups') || '{}');
+          saved[grpId] = collapsed ? 1 : 0;
+          localStorage.setItem('so_rail_groups', JSON.stringify(saved));
+        } catch (_) {}
+      }
+      return;
+    }
     var nav = t.closest('[data-nav-toggle]');
     if (nav) {
       var isMobile = window.matchMedia && window.matchMedia('(max-width: 720px)').matches;
@@ -493,6 +509,18 @@
   document.addEventListener('DOMContentLoaded', function () {
     Array.prototype.forEach.call(document.querySelectorAll('.dialog, .drawer'), function (n) { n.setAttribute('tabindex', '-1'); });
     Array.prototype.forEach.call(document.querySelectorAll('.overlay'), function (n) { n.setAttribute('aria-hidden', 'true'); });
+    try {
+      var savedGrps = JSON.parse(localStorage.getItem('so_rail_groups') || '{}');
+      Object.keys(savedGrps).forEach(function (gid) {
+        if (!savedGrps[gid]) return;
+        var gel = document.getElementById(gid);
+        var gbtn = document.querySelector('[data-sidebar-group-toggle="' + gid + '"]');
+        if (gel && !gel.querySelector('[aria-current="page"]')) {
+          gel.classList.add('is-collapsed');
+          if (gbtn) gbtn.setAttribute('aria-expanded', 'false');
+        }
+      });
+    } catch (_) {}
     try {
       var isMobile = window.matchMedia && window.matchMedia('(max-width: 720px)').matches;
       var navBtn = document.querySelector('[data-nav-toggle]');

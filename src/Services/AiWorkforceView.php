@@ -898,7 +898,9 @@ class AiWorkforceView
               </section>
             </aside>
           </div>
+          <?php if (!$embed): ?>
         </div>
+          <?php endif; ?>
         <?php
         return (string)ob_get_clean();
     }
@@ -1065,6 +1067,8 @@ class AiWorkforceView
         $routines    = is_array($cloudMeta['routines'] ?? null) ? $cloudMeta['routines'] : [];
         $connections = is_array($cloudMeta['connections'] ?? null) ? $cloudMeta['connections'] : [];
         $files       = is_array($cloudMeta['files'] ?? null) ? $cloudMeta['files'] : [];
+        $formPage    = (string)($cloudMeta['form_page'] ?? 'ai_commander');
+        $embed       = !empty($cloudMeta['embed']);
         $brainOptions = [
             'openai/gpt-oss-120b'                         => 'Groq · GPT-OSS 120B',
             'qwen/qwen3.8-27b'                            => 'Groq · Qwen 3.8 27B',
@@ -1073,6 +1077,7 @@ class AiWorkforceView
             'openrouter/qwen/qwen-2.5-72b-instruct:free'  => 'OpenRouter · Qwen 2.5 72B (Free)',
         ];
         ?>
+        <?php if (!$embed): ?>
         <section class="strip" aria-label="Executive Commander pulse">
           <div class="strip-item">
             <span class="strip-label"><span class="dot <?= $depTotal > 0 && $depOnline === $depTotal ? 'dot-ok' : 'dot-accent' ?>"></span>Fleet &amp; Licenses</span>
@@ -1097,6 +1102,7 @@ class AiWorkforceView
         </section>
 
         <div class="content">
+          <?php endif; ?>
           <div class="cmd-grid">
             <!-- Left 70%: Executive Command Console -->
             <section class="panel">
@@ -1109,7 +1115,7 @@ class AiWorkforceView
                 </div>
                 <div class="btn-row">
                   <?php if ($isAdmin): ?>
-                    <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                    <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
                       <input type="hidden" name="action" value="ai_cmd_switch_brain">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
                       <select class="select" name="model" aria-label="Active Commander Brain" data-auto-submit>
@@ -1121,7 +1127,7 @@ class AiWorkforceView
                         <?php endif; ?>
                       </select>
                     </form>
-                    <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                    <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
                       <input type="hidden" name="action" value="ai_cmd_run_worker">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
                       <button type="submit" class="btn btn-sm btn-primary">Run Cloud Tick Now</button>
@@ -1131,7 +1137,7 @@ class AiWorkforceView
                   <button type="button" class="btn btn-sm" id="cmd-tts-toggle" data-cmd-tts aria-pressed="false">Speak Reply: Off</button>
                   <a href="dashboard.php?page=ai_mobile" class="btn btn-sm">Mobile &amp; QR Pair</a>
                   <?php if ($isAdmin): ?>
-                    <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                    <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
                       <input type="hidden" name="action" value="ai_cmd_new_session">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
                       <button type="submit" class="btn btn-sm">New Thread</button>
@@ -1207,7 +1213,7 @@ class AiWorkforceView
                       <strong>Confirmation Required: <span class="mono"><?= so_e($pendingAction['tool_name']) ?></span></strong>
                       <div class="cell-sub" style="margin-top:4px;"><?= so_e($pendingAction['summary'] ?? '') ?></div>
                       <div class="btn-row" style="margin-top:10px;">
-                        <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                        <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
                           <input type="hidden" name="action" value="ai_cmd_confirm">
                           <input type="hidden" name="session_id" value="<?= (int)$sessionId ?>">
                           <input type="hidden" name="tool_name" value="<?= so_e($pendingAction['tool_name']) ?>">
@@ -1226,7 +1232,7 @@ class AiWorkforceView
                 <div class="cmd-compose">
                   <div class="chips" aria-label="Quick commands and routines">
                     <?php foreach ($routines as $rt): ?>
-                      <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                      <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
                         <input type="hidden" name="action" value="ai_cmd_run_routine">
                         <input type="hidden" name="session_id" value="<?= (int)$sessionId ?>">
                         <input type="hidden" name="slug" value="<?= so_e((string)$rt['slug']) ?>">
@@ -1238,7 +1244,7 @@ class AiWorkforceView
                     <button type="button" class="chip" data-cmd-preset="Review Pending Approvals and summarize any high-risk items.">Review Pending Approvals</button>
                     <button type="button" class="chip" data-cmd-preset="Check Overdue Invoices & Bankak Sweep status.">Overdue Invoices &amp; Bankak Sweep</button>
                   </div>
-                  <form method="post" action="dashboard.php?page=ai_commander" id="cmd-form" class="cmd-compose-row">
+                  <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" id="cmd-form" class="cmd-compose-row">
                     <input type="hidden" name="action" value="ai_cmd_chat">
                     <input type="hidden" name="session_id" value="<?= (int)$sessionId ?>">
                     <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
@@ -1266,7 +1272,7 @@ class AiWorkforceView
                           <span class="cell-sub"><?= so_e($mem['summary']) ?></span>
                         </div>
                         <?php if ($isAdmin): ?>
-                          <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                          <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
                             <input type="hidden" name="action" value="ai_cmd_del_memory">
                             <input type="hidden" name="memory_id" value="<?= (int)$mem['id'] ?>">
                             <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
@@ -1279,7 +1285,7 @@ class AiWorkforceView
                 </ul>
                 <?php if ($isAdmin): ?>
                   <div class="panel-body" style="border-top:1px solid var(--line);">
-                    <form method="post" action="dashboard.php?page=ai_commander" class="stack" style="gap:8px;">
+                    <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="stack" style="gap:8px;">
                       <input type="hidden" name="action" value="ai_cmd_save_memory">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
                       <select class="select" name="scope" aria-label="Memory scope">
@@ -1321,7 +1327,7 @@ class AiWorkforceView
                 </ul>
                 <?php if ($isAdmin): ?>
                   <div class="panel-body" style="border-top:1px solid var(--line);">
-                    <form method="post" action="dashboard.php?page=ai_commander" enctype="multipart/form-data" class="stack" style="gap:8px;">
+                    <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" enctype="multipart/form-data" class="stack" style="gap:8px;">
                       <input type="hidden" name="action" value="ai_cmd_upload_file">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
                       <input class="input" type="file" name="file" required aria-label="Choose file to upload">
@@ -1353,13 +1359,13 @@ class AiWorkforceView
                         </div>
                         <?php if ($isAdmin): ?>
                           <div class="btn-row">
-                            <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                            <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
                               <input type="hidden" name="action" value="ai_cmd_toggle_workflow">
                               <input type="hidden" name="workflow_id" value="<?= (int)$wf['id'] ?>">
                               <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
                               <button type="submit" class="btn btn-sm <?= $wfOn ? 'btn-primary' : 'btn-ghost' ?>"><?= $wfOn ? 'On' : 'Off' ?></button>
                             </form>
-                            <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                            <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
                               <input type="hidden" name="action" value="ai_cmd_del_workflow">
                               <input type="hidden" name="workflow_id" value="<?= (int)$wf['id'] ?>">
                               <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
@@ -1385,7 +1391,7 @@ class AiWorkforceView
                         <span class="cell-sub mono"><?= so_e((string)$conn['provider']) ?></span>
                       </div>
                       <?php if ($isAdmin): ?>
-                        <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                        <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
                           <input type="hidden" name="action" value="ai_cmd_toggle_connection">
                           <input type="hidden" name="provider" value="<?= so_e((string)$conn['provider']) ?>">
                           <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
@@ -1411,7 +1417,7 @@ class AiWorkforceView
                         <span class="cell-sub"><?= so_e($pol['description']) ?></span>
                       </div>
                       <?php if ($isAdmin): ?>
-                        <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                        <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
                           <input type="hidden" name="action" value="ai_cmd_toggle_policy">
                           <input type="hidden" name="tool_name" value="<?= so_e($pol['tool_name']) ?>">
                           <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
@@ -1426,7 +1432,9 @@ class AiWorkforceView
               </section>
             </aside>
           </div>
+          <?php if (!$embed): ?>
         </div>
+          <?php endif; ?>
         <?php
         return (string)ob_get_clean();
     }

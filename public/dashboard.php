@@ -1373,7 +1373,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
         'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder' => 'ai_finance',
         'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_social_connect', 'ai_social_disconnect', 'ai_social_publish', 'ai_social_sync' => 'ai_growth',
         'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop' => 'ai_delivery',
-        'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection', 'ai_cmd_upload_file' => 'ai_commander',
+        'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection', 'ai_cmd_upload_file' => (($_GET['page'] ?? $_POST['return_page'] ?? '') === 'overview' ? 'overview' : 'ai_commander'),
         'ai_mob_pair_create', 'ai_mob_revoke' => 'ai_mobile',
         default => 'ai_briefing',
     };
@@ -2523,7 +2523,7 @@ try {
             'stalled_projects' => (int)$pdo->query("SELECT COUNT(*) FROM ai_delivery_projects WHERE stage = 'stalled'")->fetchColumn(),
             'published_sops'   => count($aiSops),
         ];
-    } elseif ($activePage === 'ai_commander') {
+    } elseif (in_array($activePage, ['overview', 'ai_commander'], true)) {
         $cmdSvc = new ExecutiveCommanderService($pdo);
         $cmdReg = new \FleetHub\Services\CommanderToolRegistry($pdo);
         $cwSvc  = new CloudWorkerService($pdo);
@@ -2587,18 +2587,23 @@ if ($filterStatus !== 'all') {
   <svg class="brand-mark" viewBox="0 0 54 54" aria-hidden="true" focusable="false"><defs><linearGradient id="wedge-rail" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#0DC0E7"/><stop offset="60%" stop-color="#2C88C1"/><stop offset="100%" stop-color="#133F83"/></linearGradient></defs><polygon points="6,46 22,10 31,10 15,46" fill="url(#wedge-rail)"/><rect x="23" y="28" width="4.5" height="18" rx="2" fill="#36527B"/><rect x="31" y="20" width="4.5" height="26" rx="2" fill="#2C88C1"/><rect x="39" y="12" width="4.5" height="34" rx="2" fill="#0DC0E7"/><rect x="47" y="22" width="4.5" height="24" rx="2" fill="#BEF6FD"/></svg>
   <span class="brand-name">Spectra<b>Ops</b></span>
 </a>
-<div class="rail-group">Monitor</div>
+<button type="button" class="rail-group-btn" data-sidebar-group-toggle="rail-grp-monitor" aria-expanded="true">Monitor</button>
+<div class="rail-group-items" id="rail-grp-monitor">
 <a class="rail-link" href="?page=overview" <?= so_current($activePage, 'overview') ?> title="Overview"><span class="rail-link-main"><?= so_icon('layout-dashboard') ?><span class="rail-label">Overview</span></span></a>
 <a class="rail-link" href="?page=deployments" <?= so_current($activePage, 'deployments', 'fleet') ?> title="Fleet"><span class="rail-link-main"><?= so_icon('server') ?><span class="rail-label">Fleet</span></span><span class="count <?= $criticalCount > 0 ? 'count-crit' : '' ?>"><?= (int)$totalDeployments ?></span></a>
 <a class="rail-link" href="?page=metrics" <?= so_current($activePage, 'metrics') ?> title="Metrics"><span class="rail-link-main"><?= so_icon('activity') ?><span class="rail-label">Metrics</span></span></a>
 <a class="rail-link" href="?page=errors" <?= so_current($activePage, 'errors') ?> title="Errors"><span class="rail-link-main"><?= so_icon('bug') ?><span class="rail-label">Errors</span></span><span class="count <?= count($recentErrors) > 0 ? 'count-crit' : '' ?>"><?= count($recentErrors) ?></span></a>
 <a class="rail-link" href="?page=tickets" <?= so_current($activePage, 'tickets') ?> title="Tickets"><span class="rail-link-main"><?= so_icon('life-buoy') ?><span class="rail-label">Tickets</span></span><span class="count <?= $openTicketsCount > 0 ? 'count-warn' : '' ?>"><?= (int)$openTicketsCount ?></span></a>
-<div class="rail-group">Distribute</div>
+</div>
+<button type="button" class="rail-group-btn" data-sidebar-group-toggle="rail-grp-distribute" aria-expanded="true">Distribute</button>
+<div class="rail-group-items" id="rail-grp-distribute">
 <a class="rail-link" href="?page=releases" <?= so_current($activePage, 'releases', 'updates') ?> title="Releases"><span class="rail-link-main"><?= so_icon('package') ?><span class="rail-label">Releases</span></span><span class="count"><?= count($releases) ?></span></a>
 <a class="rail-link" href="?page=hotfix" <?= so_current($activePage, 'hotfix') ?> title="AI hotfix"><span class="rail-link-main"><?= so_icon('cpu') ?><span class="rail-label">AI hotfix</span></span><span class="count <?= $needsReviewHotfixCount > 0 ? 'count-warn' : '' ?>"><?= (int)$needsReviewHotfixCount ?></span></a>
 <a class="rail-link" href="?page=products" <?= so_current($activePage, 'products') ?> title="Products"><span class="rail-link-main"><?= so_icon('package') ?><span class="rail-label">Products</span></span><span class="count"><?= count($products) ?></span></a>
-<div class="rail-group">AI Workforce</div>
-<a class="rail-link" href="?page=ai_commander" <?= so_current($activePage, 'ai_commander') ?> title="Commander"><span class="rail-link-main"><?= so_icon('cpu') ?><span class="rail-label">Commander</span></span></a>
+</div>
+<button type="button" class="rail-group-btn" data-sidebar-group-toggle="rail-grp-ai" aria-expanded="true">AI Workforce</button>
+<div class="rail-group-items" id="rail-grp-ai">
+<a class="rail-link" href="?page=overview#commander-hud" <?= so_current($activePage, 'ai_commander') ?> title="Commander"><span class="rail-link-main"><?= so_icon('cpu') ?><span class="rail-label">Commander</span></span></a>
 <a class="rail-link" href="?page=ai_mobile" <?= so_current($activePage, 'ai_mobile') ?> title="Mobile App"><span class="rail-link-main"><?= so_icon('activity') ?><span class="rail-label">Mobile App</span></span></a>
 <a class="rail-link" href="?page=ai_briefing" <?= so_current($activePage, 'ai_briefing') ?> title="Briefing"><span class="rail-link-main"><?= so_icon('sparkles') ?><span class="rail-label">Briefing</span></span></a>
 <a class="rail-link" href="?page=ai_approvals" <?= so_current($activePage, 'ai_approvals') ?> title="Approvals"><span class="rail-link-main"><?= so_icon('check-circle') ?><span class="rail-label">Approvals</span></span><span class="count <?= $pendingAiApprovalsCount > 0 ? 'count-warn' : '' ?>"><?= (int)$pendingAiApprovalsCount ?></span></a>
@@ -2607,12 +2612,17 @@ if ($filterStatus !== 'all') {
 <a class="rail-link" href="?page=ai_finance" <?= so_current($activePage, 'ai_finance') ?> title="Finance &amp; Ledger"><span class="rail-link-main"><?= so_icon('credit-card') ?><span class="rail-label">Finance &amp; Ledger</span></span><span class="count <?= $pendingAiReceiptsCount > 0 ? 'count-warn' : '' ?>"><?= (int)$pendingAiReceiptsCount ?></span></a>
 <a class="rail-link" href="?page=ai_growth" <?= so_current($activePage, 'ai_growth') ?> title="Growth &amp; Content"><span class="rail-link-main"><?= so_icon('sparkles') ?><span class="rail-label">Growth &amp; Content</span></span><span class="count <?= $pendingAiContentCount > 0 ? 'count-warn' : '' ?>"><?= (int)$pendingAiContentCount ?></span></a>
 <a class="rail-link" href="?page=ai_delivery" <?= so_current($activePage, 'ai_delivery') ?> title="Delivery &amp; SOPs"><span class="rail-link-main"><?= so_icon('package') ?><span class="rail-label">Delivery &amp; SOPs</span></span><span class="count"><?= (int)$activeAiProjectsCount ?></span></a>
-<div class="rail-group">Licensing</div>
+</div>
+<button type="button" class="rail-group-btn" data-sidebar-group-toggle="rail-grp-licensing" aria-expanded="true">Licensing</button>
+<div class="rail-group-items" id="rail-grp-licensing">
 <a class="rail-link" href="?page=licenses" <?= so_current($activePage, 'licenses') ?> title="Licenses"><span class="rail-link-main"><?= so_icon('key-round') ?><span class="rail-label">Licenses</span></span><span class="count"><?= count($licensesList) + (int)($vpStats['total'] ?? 0) ?></span></a>
 <a class="rail-link" href="?page=orders" <?= so_current($activePage, 'orders') ?> title="Orders"><span class="rail-link-main"><?= so_icon('hard-drive') ?><span class="rail-label">Orders</span></span><span class="count"><?= (int)$ordersCount ?></span></a>
+</div>
 <?php if ($isAdmin): ?>
-<div class="rail-group">Admin</div>
+<button type="button" class="rail-group-btn" data-sidebar-group-toggle="rail-grp-admin" aria-expanded="true">Admin</button>
+<div class="rail-group-items" id="rail-grp-admin">
 <a class="rail-link" href="?page=users" <?= so_current($activePage, 'users') ?> title="Users"><span class="rail-link-main"><?= so_icon('users') ?><span class="rail-label">Users</span></span><span class="count"><?= count($usersList) ?></span></a>
+</div>
 <?php endif; ?>
 <div class="rail-foot">
   <span class="avatar" aria-hidden="true"><?= so_e(strtoupper(substr($_SESSION['fleet_user_name'] ?? 'AM', 0, 2))) ?></span>
@@ -2842,6 +2852,18 @@ if ($filterStatus !== 'all') {
       <div class="panel-foot"><a href="?page=errors">See every error</a></div>
     </section>
   </div>
+</div>
+<div id="commander-hud" style="margin-top:20px;">
+<?= AiWorkforceView::renderCommander($aiCmdPulse ?? [], $aiCmdMessages ?? [], $aiCmdMemories ?? [], $aiCmdPolicies ?? [], (int)($aiCmdSessionId ?? 0), $isAdmin, (string)($_SESSION['csrf_token'] ?? ''), $aiCmdPending ?? null, [
+    'active_brain'  => $aiCmdBrain ?? 'openai/gpt-oss-120b',
+    'worker_status' => $aiCmdWorkerStatus ?? [],
+    'workflows'     => $aiCmdWorkflows ?? [],
+    'routines'      => $aiCmdRoutines ?? [],
+    'connections'   => $aiCmdConnections ?? [],
+    'files'         => $aiCmdFiles ?? [],
+    'form_page'     => 'overview',
+    'embed'         => true,
+]) ?>
 </div>
 </div>
 

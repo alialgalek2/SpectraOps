@@ -120,6 +120,16 @@ code, pre, .mono { font-family: var(--font-mono); font-feature-settings: "zero" 
 .brand-name { font-weight: 600; font-size: 14px; letter-spacing: .1px; }
 .brand-name b { color: var(--accent); font-weight: 600; }
 .rail-group { padding: 14px 8px 6px; font-size: 12px; font-weight: 500; color: var(--text-faint); }
+.rail-group-btn {
+  display: flex; align-items: center; justify-content: space-between; width: 100%;
+  padding: 12px 8px 6px; background: none; border: 0; color: var(--text-faint);
+  font: 500 12px/1 var(--font-sans); cursor: pointer; text-align: left;
+}
+.rail-group-btn:hover { color: var(--text); }
+.rail-group-btn::after { content: "▾"; font-size: 10px; opacity: .75; }
+.rail-group-btn[aria-expanded="false"]::after { content: "▸"; }
+.rail-group-items { display: flex; flex-direction: column; gap: 2px; }
+.rail-group-items.is-collapsed { display: none; }
 .rail-link {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   min-height: 34px; padding: 6px 8px; border-radius: var(--r);
@@ -129,7 +139,8 @@ code, pre, .mono { font-family: var(--font-mono); font-feature-settings: "zero" 
 .rail-link:hover { background: var(--panel-2); color: var(--text); text-decoration: none; }
 .rail-link[aria-current="page"] { background: var(--panel-2); color: var(--text); border-color: var(--line); }
 .rail-link[aria-current="page"] .icon { color: var(--accent); }
-.rail-link-main { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.rail-link-main { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
+.rail-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .count {
   font: 500 11px/1 var(--font-mono); padding: 3px 6px; border-radius: 10px;
   color: var(--text-dim); background: var(--ink); border: 1px solid var(--line);
