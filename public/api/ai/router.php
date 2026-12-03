@@ -428,6 +428,32 @@ try {
         exit;
     }
 
+    if ($route === 'commander/models' && $method === 'GET') {
+        echo json_encode(['status' => 'success', 'data' => [
+            'active_brain' => $cmdService->getActiveBrain(),
+            'models'       => $cmdService->listModels(),
+        ]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'commander/models/save' && $method === 'POST') {
+        $res = $cmdService->saveModel($input);
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'commander/models/toggle' && $method === 'POST') {
+        $res = $cmdService->toggleModel((int)($input['model_id'] ?? $input['id'] ?? 0));
+        echo json_encode(['status' => 'success', 'data' => $res]);
+        exit;
+    }
+
+    if ($route === 'commander/models/delete' && $method === 'POST') {
+        $res = $cmdService->deleteModel((int)($input['model_id'] ?? $input['id'] ?? 0));
+        echo json_encode(['status' => 'success', 'data' => $res]);
+        exit;
+    }
+
     if ($route === 'commander/workflows/toggle' && $method === 'POST') {
         $wfId = (int)($input['workflow_id'] ?? 0);
         $pdo->prepare("UPDATE ai_commander_workflows SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = ?")->execute([$wfId]);

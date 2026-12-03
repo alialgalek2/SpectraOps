@@ -77,12 +77,28 @@ class ExecutiveCommanderService
         $pendingAction = null;
         $totalTokens = 0;
         $finalReply = '';
+        $routingMeta = [
+            'routing_mode'          => 'auto',
+            'selected_model'        => '',
+            'selected_display_name' => '',
+            'provider'              => 'groq',
+            'routing_reason'        => '',
+            'fallback_used'         => false,
+        ];
 
         for ($hop = 0; $hop < 5; $hop++) {
-            $llmMeta = $this->callLlm($messages, $tools);
+            $llmMeta = $this->callLlm($messages, $tools, $userMessage);
             $resp = $llmMeta['data'];
             $usedProvider = $llmMeta['provider'];
             $usedModel = $llmMeta['model'];
+            $routingMeta = [
+                'routing_mode'          => (string)($llmMeta['routing_mode'] ?? 'auto'),
+                'selected_model'        => $usedModel,
+                'selected_display_name' => (string)($llmMeta['display_name'] ?? $usedModel),
+                'provider'              => $usedProvider,
+                'routing_reason'        => (string)($llmMeta['routing_reason'] ?? ''),
+                'fallback_used'         => !empty($llmMeta['fallback_used']),
+            ];
             $usage = $resp['usage'] ?? [];
             $inTok = (int)($usage['prompt_tokens'] ?? 0);
             $outTok = (int)($usage['completion_tokens'] ?? 0);
@@ -149,12 +165,18 @@ class ExecutiveCommanderService
         $this->appendMessage($sessionId, 'assistant', $finalReply, $toolTrace, null, $totalTokens);
 
         return [
-            'session_id'     => $sessionId,
-            'reply'          => $finalReply,
-            'spoken_reply'   => CloudVoiceService::toSpokenText($finalReply),
-            'tool_trace'     => $toolTrace,
-            'pending_action' => $pendingAction,
-            'tokens_used'    => $totalTokens,
+            'session_id'            => $sessionId,
+            'reply'                 => $finalReply,
+            'spoken_reply'          => CloudVoiceService::toSpokenText($finalReply),
+            'tool_trace'            => $toolTrace,
+            'pending_action'        => $pendingAction,
+            'tokens_used'           => $totalTokens,
+            'routing_mode'          => $routingMeta['routing_mode'],
+            'selected_model'        => $routingMeta['selected_model'],
+            'selected_display_name' => $routingMeta['selected_display_name'],
+            'provider'              => $routingMeta['provider'],
+            'routing_reason'        => $routingMeta['routing_reason'],
+            'fallback_used'         => $routingMeta['fallback_used'],
         ];
     }
 
@@ -334,18 +356,284 @@ class ExecutiveCommanderService
             $m = (string)($this->pdo->query("SELECT model FROM ai_agents WHERE slug = 'executive-commander' LIMIT 1")->fetchColumn() ?: '');
             if ($m !== '') return $m;
         } catch (\Throwable) {}
-        return trim((string)(getenv('DEFAULT_GROQ_MODEL') ?: 'openai/gpt-oss-120b'));
+        return 'auto';
     }
 
-    private function callLlm(array $messages, array $tools): array
+    public function listModels(bool $enabledOnly = false): array
     {
-        if ($this->llmTransport !== null) {
-            $brain = $this->getActiveBrain();
-            $resp = ($this->llmTransport)($messages, $tools, $brain, false);
-            return ['data' => $resp, 'provider' => 'groq', 'model' => (string)($resp['model'] ?? $brain)];
+        $this->ensureModelRegistryTable();
+        $sql = "SELECT id, model_key, display_name, provider, tier, base_url, api_key_enc, is_enabled, is_builtin, priority, notes, created_at, updated_at FROM ai_commander_models";
+        if ($enabledOnly) {
+            $sql .= " WHERE is_enabled = 1";
         }
-        $worker = new CloudWorkerService($this->pdo);
-        return $worker->callLlmChat($this->getActiveBrain(), $messages, $tools, false);
+        $sql .= " ORDER BY is_enabled DESC, priority DESC, id ASC";
+        $rows = $this->pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as &$r) {
+            $r['has_api_key'] = !empty($r['api_key_enc']);
+            unset($r['api_key_enc']);
+        }
+        return $rows;
+    }
+
+    public function saveModel(array $input): array
+    {
+        $this->ensureModelRegistryTable();
+        $modelKey = substr(trim((string)($input['model_key'] ?? $input['model_id'] ?? '')), 0, 160);
+        $displayName = substr(trim((string)($input['display_name'] ?? '')), 0, 160);
+        if ($modelKey === '' || $displayName === '') {
+            throw new RuntimeException('model_key and display_name are required.', 400);
+        }
+        $provider = strtolower(trim((string)($input['provider'] ?? 'groq')));
+        if (!in_array($provider, ['groq', 'openrouter', 'openai', 'anthropic', 'gemini', 'custom_openai_compatible'], true)) {
+            $provider = 'custom_openai_compatible';
+        }
+        $tier = strtolower(trim((string)($input['tier'] ?? 'balanced')));
+        if (!in_array($tier, ['fast', 'balanced', 'reasoning', 'coding'], true)) {
+            $tier = 'balanced';
+        }
+        $baseUrl = substr(trim((string)($input['base_url'] ?? '')), 0, 500) ?: null;
+        $priority = max(1, min(1000, (int)($input['priority'] ?? 100)));
+        $isEnabled = isset($input['is_enabled']) ? (!empty($input['is_enabled']) ? 1 : 0) : 1;
+        $notes = substr(trim((string)($input['notes'] ?? '')), 0, 255) ?: null;
+        $rawKey = trim((string)($input['api_key'] ?? ''));
+        $now = $this->nowExpr();
+
+        $st = $this->pdo->prepare("SELECT id, api_key_enc FROM ai_commander_models WHERE model_key = ? LIMIT 1");
+        $st->execute([$modelKey]);
+        $existing = $st->fetch(PDO::FETCH_ASSOC);
+        $encKey = $rawKey !== '' ? $this->encryptSecret($rawKey) : ($existing['api_key_enc'] ?? null);
+
+        if ($existing) {
+            $this->pdo->prepare("
+                UPDATE ai_commander_models
+                SET display_name = ?, provider = ?, tier = ?, base_url = ?, api_key_enc = ?, is_enabled = ?, priority = ?, notes = ?, updated_at = {$now}
+                WHERE id = ?
+            ")->execute([$displayName, $provider, $tier, $baseUrl, $encKey, $isEnabled, $priority, $notes, (int)$existing['id']]);
+            return ['ok' => true, 'id' => (int)$existing['id'], 'model_key' => $modelKey, 'action' => 'updated'];
+        }
+
+        $this->pdo->prepare("
+            INSERT INTO ai_commander_models (model_key, display_name, provider, tier, base_url, api_key_enc, is_enabled, is_builtin, priority, notes, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, {$now}, {$now})
+        ")->execute([$modelKey, $displayName, $provider, $tier, $baseUrl, $encKey, $isEnabled, $priority, $notes]);
+        return ['ok' => true, 'id' => (int)$this->pdo->lastInsertId(), 'model_key' => $modelKey, 'action' => 'created'];
+    }
+
+    public function toggleModel(int $id): array
+    {
+        $this->ensureModelRegistryTable();
+        $st = $this->pdo->prepare("SELECT id, model_key, is_enabled FROM ai_commander_models WHERE id = ? LIMIT 1");
+        $st->execute([$id]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            throw new RuntimeException('Model not found.', 404);
+        }
+        $next = !empty($row['is_enabled']) ? 0 : 1;
+        $now = $this->nowExpr();
+        $this->pdo->prepare("UPDATE ai_commander_models SET is_enabled = ?, updated_at = {$now} WHERE id = ?")->execute([$next, $id]);
+        return ['ok' => true, 'id' => $id, 'model_key' => $row['model_key'], 'is_enabled' => $next];
+    }
+
+    public function deleteModel(int $id): array
+    {
+        $this->ensureModelRegistryTable();
+        $st = $this->pdo->prepare("SELECT id, model_key, is_builtin FROM ai_commander_models WHERE id = ? LIMIT 1");
+        $st->execute([$id]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            throw new RuntimeException('Model not found.', 404);
+        }
+        if (!empty($row['is_builtin'])) {
+            throw new RuntimeException('Built-in models cannot be deleted; disable them instead.', 400);
+        }
+        $this->pdo->prepare("DELETE FROM ai_commander_models WHERE id = ?")->execute([$id]);
+        if ($this->getActiveBrain() === $row['model_key']) {
+            $this->registry->switchCommanderBrain('auto');
+        }
+        return ['ok' => true, 'id' => $id, 'deleted' => $row['model_key']];
+    }
+
+    public function classifyTaskTier(string $userMessage): array
+    {
+        $lower = mb_strtolower(trim($userMessage));
+        $len = mb_strlen($lower);
+
+        $codingKw = ['hotfix', 'stack trace', 'debug', 'syntax', 'exception', 'sql', 'php', 'kotlin', 'gradle', 'code', 'patch', 'refactor', 'regex', 'api error', 'كود', 'خطأ برمجي'];
+        foreach ($codingKw as $kw) {
+            if (str_contains($lower, $kw)) {
+                return ['tier' => 'coding', 'reason' => "Detected coding/diagnostic keyword '{$kw}'"];
+            }
+        }
+
+        $reasonKw = ['analyze', 'architecture', 'audit', 'security', 'root cause', 'strategy', 'plan', 'compare', 'why', 'diagnose', 'explain in detail', 'تحليل', 'خطة', 'أمان', 'فحص'];
+        foreach ($reasonKw as $kw) {
+            if (str_contains($lower, $kw)) {
+                return ['tier' => 'reasoning', 'reason' => "Detected deep reasoning keyword '{$kw}'"];
+            }
+        }
+        if ($len > 180) {
+            return ['tier' => 'reasoning', 'reason' => 'Complex multi-part prompt (>180 chars)'];
+        }
+
+        $actionKw = ['fleet', 'license', 'invoice', 'payment', 'receipt', 'email', 'inbox', 'social', 'post', 'lead', 'workflow', 'routine', 'file', 'report', 'briefing', 'approve', 'deploy', 'status of', 'فحص', 'فاتورة', 'بريد', 'تقرير'];
+        $hasAction = false;
+        foreach ($actionKw as $kw) {
+            if (str_contains($lower, $kw)) {
+                $hasAction = true;
+                break;
+            }
+        }
+        if (!$hasAction && $len <= 45) {
+            return ['tier' => 'fast', 'reason' => 'Short conversational/status turn (<=45 chars)'];
+        }
+
+        return ['tier' => 'balanced', 'reason' => 'Standard operational / tool-orchestration task'];
+    }
+
+    public function selectCandidateModels(string $requestedBrain, string $userMessage): array
+    {
+        $this->ensureModelRegistryTable();
+        $rows = $this->pdo->query("SELECT * FROM ai_commander_models WHERE is_enabled = 1 ORDER BY priority DESC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+
+        if ($requestedBrain !== '' && $requestedBrain !== 'auto') {
+            $primary = null;
+            $rest = [];
+            foreach ($rows as $r) {
+                if ($r['model_key'] === $requestedBrain) {
+                    $primary = $r;
+                } else {
+                    $rest[] = $r;
+                }
+            }
+            if ($primary === null) {
+                $primary = [
+                    'model_key'    => $requestedBrain,
+                    'display_name' => $requestedBrain,
+                    'provider'     => str_starts_with($requestedBrain, 'openrouter/') ? 'openrouter' : 'groq',
+                    'tier'         => 'balanced',
+                    'base_url'     => null,
+                    'api_key_enc'  => null,
+                ];
+            }
+            return [
+                'routing_mode'   => 'manual',
+                'tier'           => (string)$primary['tier'],
+                'routing_reason' => 'Manual selection: ' . (string)$primary['display_name'],
+                'candidates'     => array_merge([$primary], $rest),
+            ];
+        }
+
+        $cls = $this->classifyTaskTier($userMessage);
+        $targetTier = $cls['tier'];
+        $matched = [];
+        $others = [];
+        foreach ($rows as $r) {
+            if ($r['tier'] === $targetTier) {
+                $matched[] = $r;
+            } else {
+                $others[] = $r;
+            }
+        }
+        // If coding tier has no model, prefer reasoning before balanced/fast
+        if (empty($matched) && $targetTier === 'coding') {
+            $reasonList = array_values(array_filter($others, fn($r) => $r['tier'] === 'reasoning'));
+            $nonReason = array_values(array_filter($others, fn($r) => $r['tier'] !== 'reasoning'));
+            $others = array_merge($reasonList, $nonReason);
+        }
+
+        return [
+            'routing_mode'   => 'auto',
+            'tier'           => $targetTier,
+            'routing_reason' => $cls['reason'],
+            'candidates'     => array_merge($matched, $others),
+        ];
+    }
+
+    private function callLlm(array $messages, array $tools, string $userMessage = ''): array
+    {
+        $requested = $this->getActiveBrain();
+        $plan = $this->selectCandidateModels($requested, $userMessage);
+        $candidates = $plan['candidates'];
+        if (empty($candidates)) {
+            $fallbackKey = trim((string)(getenv('DEFAULT_GROQ_MODEL') ?: 'openai/gpt-oss-120b'));
+            $candidates = [[
+                'model_key'    => $fallbackKey,
+                'display_name' => $fallbackKey,
+                'provider'     => 'groq',
+                'base_url'     => null,
+                'api_key_enc'  => null,
+            ]];
+        }
+
+        $lastErr = null;
+        $worker = $this->llmTransport === null ? new CloudWorkerService($this->pdo) : null;
+
+        foreach ($candidates as $idx => $cand) {
+            $mKey = (string)$cand['model_key'];
+            $mCfg = [
+                'provider' => (string)($cand['provider'] ?? 'groq'),
+                'base_url' => (string)($cand['base_url'] ?? ''),
+                'api_key'  => !empty($cand['api_key_enc']) ? $this->decryptSecret((string)$cand['api_key_enc']) : '',
+            ];
+            try {
+                if ($this->llmTransport !== null) {
+                    $resp = ($this->llmTransport)($messages, $tools, $mKey, false);
+                    $res = [
+                        'data'     => $resp,
+                        'provider' => $mCfg['provider'],
+                        'model'    => (string)($resp['model'] ?? $mKey),
+                    ];
+                } else {
+                    $res = $worker->callLlmChat($mKey, $messages, $tools, false, $mCfg);
+                }
+                $res['routing_mode'] = $plan['routing_mode'];
+                $res['display_name'] = (string)($cand['display_name'] ?? $res['model']);
+                $res['routing_reason'] = $plan['routing_reason'] . ($idx > 0 ? ' (failover)' : '');
+                $res['fallback_used'] = $idx > 0;
+                return $res;
+            } catch (\Throwable $e) {
+                $lastErr = $e;
+            }
+        }
+
+        throw $lastErr ?? new RuntimeException('All enabled AI models failed.', 500);
+    }
+
+    private function ensureModelRegistryTable(): void
+    {
+        static $done = [];
+        $key = spl_object_id($this->pdo);
+        if (!empty($done[$key])) return;
+        $driver = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        try {
+            $this->pdo->query("SELECT 1 FROM ai_commander_models LIMIT 1");
+            $done[$key] = true;
+            return;
+        } catch (\Throwable) {}
+        $mig = dirname(__DIR__, 2) . '/database/migrations/' . ($driver === 'sqlite' ? '2026_12_step8_commander_models_sqlite.sql' : '2026_12_step8_commander_models.sql');
+        if (is_file($mig)) {
+            $this->pdo->exec((string)file_get_contents($mig));
+        }
+        $done[$key] = true;
+    }
+
+    private function encryptSecret(string $plain): string
+    {
+        $secret = trim((string)(getenv('APP_KEY') ?: getenv('SPECTRA_WORKER_KEY') ?: 'spectraops_dev_model_key'));
+        $key = hash('sha256', $secret, true);
+        $iv = random_bytes(16);
+        $cipher = openssl_encrypt($plain, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
+        return $cipher !== false ? base64_encode($iv . $cipher) : '';
+    }
+
+    private function decryptSecret(string $encoded): string
+    {
+        $raw = base64_decode($encoded, true);
+        if ($raw === false || strlen($raw) <= 16) return '';
+        $secret = trim((string)(getenv('APP_KEY') ?: getenv('SPECTRA_WORKER_KEY') ?: 'spectraops_dev_model_key'));
+        $key = hash('sha256', $secret, true);
+        $plain = openssl_decrypt(substr($raw, 16), 'AES-256-CBC', $key, OPENSSL_RAW_DATA, substr($raw, 0, 16));
+        return is_string($plain) ? $plain : '';
     }
 
     private function logSpend(int $inputTokens, int $outputTokens, string $model, string $provider = 'groq'): void

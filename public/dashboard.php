@@ -1371,9 +1371,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
         'ai_toggle_agent', 'ai_save_agent' => 'ai_agents',
         'ai_save_kb', 'ai_toggle_kb', 'ai_delete_kb' => 'ai_knowledge',
         'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder' => 'ai_finance',
-        'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_social_connect', 'ai_social_disconnect', 'ai_social_publish', 'ai_social_sync' => 'ai_growth',
+        'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_social_connect', 'ai_social_disconnect', 'ai_social_publish', 'ai_social_sync' => (($_POST['return_page'] ?? '') === 'ai_connections' ? 'ai_connections' : 'ai_growth'),
         'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop' => 'ai_delivery',
-        'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_memory', 'ai_cmd_edit_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection', 'ai_cmd_upload_file' => (($_GET['page'] ?? $_POST['return_page'] ?? '') === 'overview' ? 'overview' : 'ai_commander'),
+        'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_memory', 'ai_cmd_edit_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_save_model', 'ai_cmd_toggle_model', 'ai_cmd_delete_model', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection', 'ai_cmd_upload_file' => (($_POST['return_page'] ?? $_GET['page'] ?? '') === 'ai_connections' ? 'ai_connections' : (($_GET['page'] ?? $_POST['return_page'] ?? '') === 'overview' ? 'overview' : 'ai_commander')),
+        'ai_conn_save_email', 'ai_conn_test_email', 'ai_conn_save_bridges' => 'ai_connections',
         'ai_mob_pair_create', 'ai_mob_revoke' => 'ai_mobile',
         default => 'ai_briefing',
     };
@@ -1514,6 +1515,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
             } else {
                 unset($_SESSION['cmd_pending_action']);
             }
+            $_SESSION['cmd_last_routing'] = [
+                'routing_mode'          => $res['routing_mode'] ?? 'auto',
+                'selected_model'        => $res['selected_model'] ?? '',
+                'selected_display_name' => $res['selected_display_name'] ?? '',
+                'provider'              => $res['provider'] ?? '',
+                'routing_reason'        => $res['routing_reason'] ?? '',
+                'fallback_used'         => !empty($res['fallback_used']),
+            ];
         } elseif ($aiAction === 'ai_cmd_confirm') {
             $cmdSvc = new ExecutiveCommanderService($pdo);
             $sid = (int)($_POST['session_id'] ?? 0) ?: $cmdSvc->getOrCreateActiveSession('web_console');
@@ -1551,6 +1560,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
             $reg = new \FleetHub\Services\CommanderToolRegistry($pdo);
             $res = $reg->switchCommanderBrain((string)($_POST['model'] ?? ''));
             $_SESSION['flash_feedback'] = ['msg' => "Commander brain switched to {$res['active_model']}.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_cmd_save_model') {
+            $cmdSvc = new ExecutiveCommanderService($pdo);
+            $res = $cmdSvc->saveModel($_POST);
+            $_SESSION['flash_feedback'] = ['msg' => "Model '{$res['model_key']}' {$res['action']} in Friday's pool.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_cmd_toggle_model') {
+            $cmdSvc = new ExecutiveCommanderService($pdo);
+            $res = $cmdSvc->toggleModel((int)($_POST['model_id'] ?? 0));
+            $_SESSION['flash_feedback'] = ['msg' => "Model '{$res['model_key']}' " . (!empty($res['is_enabled']) ? 'enabled' : 'disabled') . '.', 'type' => 'success'];
+        } elseif ($aiAction === 'ai_cmd_delete_model') {
+            $cmdSvc = new ExecutiveCommanderService($pdo);
+            $res = $cmdSvc->deleteModel((int)($_POST['model_id'] ?? 0));
+            $_SESSION['flash_feedback'] = ['msg' => "Removed custom model '{$res['deleted']}'.", 'type' => 'info'];
         } elseif ($aiAction === 'ai_cmd_run_worker') {
             $cw = new CloudWorkerService($pdo);
             $q = $cw->processQueue(8, 'manual_ui');
@@ -1609,6 +1630,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
             $soc = new SocialMediaService($pdo);
             $res = $soc->syncEngagement();
             $_SESSION['flash_feedback'] = ['msg' => "Synced {$res['posts_synced']} published social post(s).", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_conn_save_email') {
+            $soc = new SocialMediaService($pdo);
+            $res = $soc->updateEnvSettings([
+                'IMAP_HOST'        => $_POST['imap_host'] ?? '',
+                'IMAP_PORT'        => $_POST['imap_port'] ?? '',
+                'IMAP_USER'        => 'info@algaletech.com',
+                'IMAP_PASS'        => $_POST['imap_pass'] ?? '',
+                'SMTP_HOST'        => $_POST['smtp_host'] ?? '',
+                'SMTP_PORT'        => $_POST['smtp_port'] ?? '',
+                'SMTP_USER'        => 'info@algaletech.com',
+                'SMTP_FROM'        => 'info@algaletech.com',
+                'SMTP_PASS'        => $_POST['smtp_pass'] ?? '',
+                'CPANEL_HOST'      => $_POST['cpanel_host'] ?? '',
+                'CPANEL_USER'      => $_POST['cpanel_user'] ?? '',
+                'CPANEL_API_TOKEN' => $_POST['cpanel_api_token'] ?? '',
+            ]);
+            $_SESSION['flash_feedback'] = ['msg' => 'Saved email settings (' . count($res['updated_keys']) . ' key(s) updated in .env).', 'type' => 'success'];
+        } elseif ($aiAction === 'ai_conn_test_email') {
+            $soc = new SocialMediaService($pdo);
+            $res = $soc->testEmailConnection();
+            $r = $res['results'] ?? [];
+            $ok = ($r['imap'] ?? '') === 'ok' || ($r['smtp'] ?? '') === 'ok';
+            $_SESSION['flash_feedback'] = ['msg' => "Email test — IMAP: {$r['imap']} | SMTP: {$r['smtp']} | cPanel: {$r['cpanel']}.", 'type' => $ok ? 'success' : 'warning'];
+        } elseif ($aiAction === 'ai_conn_save_bridges') {
+            $soc = new SocialMediaService($pdo);
+            $res = $soc->updateEnvSettings([
+                'GROQ_API_KEY'              => $_POST['groq_api_key'] ?? '',
+                'OPENROUTER_API_KEY'        => $_POST['openrouter_api_key'] ?? '',
+                'TELEGRAM_BOT_TOKEN'        => $_POST['telegram_bot_token'] ?? '',
+                'TELEGRAM_WEBHOOK_SECRET'   => $_POST['telegram_webhook_secret'] ?? '',
+                'WHATSAPP_PHONE_NUMBER_ID'  => $_POST['whatsapp_phone_number_id'] ?? '',
+                'META_WEBHOOK_VERIFY_TOKEN' => $_POST['meta_webhook_verify_token'] ?? '',
+                'COMPOSIO_API_KEY'          => $_POST['composio_api_key'] ?? '',
+                'WPVIBE_WEBHOOK_URL'        => $_POST['wpvibe_webhook_url'] ?? '',
+            ]);
+            $_SESSION['flash_feedback'] = ['msg' => 'Updated AI & Bridge settings (' . count($res['updated_keys']) . ' key(s) saved).', 'type' => 'success'];
         }
     } catch (\Throwable $e) {
         $_SESSION['flash_feedback'] = ['msg' => $e->getMessage(), 'type' => 'danger'];
@@ -2550,6 +2607,8 @@ try {
         $aiCmdRoutines = $pdo->query("SELECT * FROM ai_commander_routines WHERE is_active = 1 ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
         $aiCmdConnections = $pdo->query("SELECT * FROM ai_app_connections ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
         $aiCmdFiles = (new CommanderFileService($pdo))->listFiles(25);
+        $aiCmdModels = $cmdSvc->listModels();
+        $aiCmdLastRouting = $_SESSION['cmd_last_routing'] ?? null;
     } elseif ($activePage === 'ai_mobile') {
         $mobCtrl = new MobileCommanderController($pdo);
         $aiMobDevices = $mobCtrl->listDevices();
@@ -2557,6 +2616,31 @@ try {
         $aiMobAlertsCount = (int)$pdo->query("SELECT COUNT(*) FROM ai_mobile_alerts WHERE is_acknowledged = 0")->fetchColumn();
         $aiMobPairResult = $_SESSION['mob_pair_result'] ?? null;
         unset($_SESSION['mob_pair_result']);
+    } elseif ($activePage === 'ai_connections') {
+        $socSvc = new SocialMediaService($pdo);
+        $aiConnReadiness = $socSvc->getChannelReadiness();
+        $aiConnSocialAccounts = $socSvc->listAccounts();
+        $aiConnAppConnections = $pdo->query("SELECT * FROM ai_app_connections ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        $aiConnEnvStatus = [
+            'IMAP_HOST_VAL'             => (string)(getenv('IMAP_HOST') ?: ''),
+            'IMAP_PORT_VAL'             => (string)(getenv('IMAP_PORT') ?: '993'),
+            'SMTP_HOST_VAL'             => (string)(getenv('SMTP_HOST') ?: 'mail.algaletech.com'),
+            'SMTP_PORT_VAL'             => (string)(getenv('SMTP_PORT') ?: '587'),
+            'CPANEL_HOST_VAL'           => (string)(getenv('CPANEL_HOST') ?: ''),
+            'CPANEL_USER_VAL'           => (string)(getenv('CPANEL_USER') ?: ''),
+            'WHATSAPP_PHONE_ID_VAL'     => (string)(getenv('WHATSAPP_PHONE_NUMBER_ID') ?: ''),
+            'WPVIBE_URL_VAL'            => (string)(getenv('WPVIBE_WEBHOOK_URL') ?: ''),
+            'GROQ_API_KEY'              => trim((string)(getenv('GROQ_API_KEY') ?: '')) !== '' && getenv('GROQ_API_KEY') !== 'your-groq-api-key-here',
+            'OPENROUTER_API_KEY'        => trim((string)(getenv('OPENROUTER_API_KEY') ?: '')) !== '',
+            'TELEGRAM_BOT_TOKEN'        => trim((string)(getenv('TELEGRAM_BOT_TOKEN') ?: '')) !== '',
+            'TELEGRAM_WEBHOOK_SECRET'   => trim((string)(getenv('TELEGRAM_WEBHOOK_SECRET') ?: '')) !== '',
+            'META_WEBHOOK_VERIFY_TOKEN' => trim((string)(getenv('META_WEBHOOK_VERIFY_TOKEN') ?: '')) !== '',
+            'COMPOSIO_API_KEY'          => trim((string)(getenv('COMPOSIO_API_KEY') ?: '')) !== '',
+        ];
+        $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+        $host = $_SERVER['HTTP_HOST'] ?? 'localhost:8080';
+        $dir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/dashboard.php')), '/');
+        $aiConnBaseUrl = trim((string)(getenv('SPECTRA_BASE_URL') ?: "{$scheme}://{$host}{$dir}"));
     }
 } catch (\Throwable $e) {
     // AI Workforce tables may not exist in older fixtures
@@ -2622,6 +2706,10 @@ if ($filterStatus !== 'all') {
 <a class="rail-link" href="?page=ai_growth" <?= so_current($activePage, 'ai_growth') ?> title="Growth &amp; Content"><span class="rail-link-main"><?= so_icon('sparkles') ?><span class="rail-label">Growth &amp; Content</span></span><span class="count <?= $pendingAiContentCount > 0 ? 'count-warn' : '' ?>"><?= (int)$pendingAiContentCount ?></span></a>
 <a class="rail-link" href="?page=ai_delivery" <?= so_current($activePage, 'ai_delivery') ?> title="Delivery &amp; SOPs"><span class="rail-link-main"><?= so_icon('package') ?><span class="rail-label">Delivery &amp; SOPs</span></span><span class="count"><?= (int)$activeAiProjectsCount ?></span></a>
 </div>
+<button type="button" class="rail-group-btn" data-sidebar-group-toggle="rail-grp-connections" aria-expanded="true">Connections</button>
+<div class="rail-group-items" id="rail-grp-connections">
+<a class="rail-link" href="?page=ai_connections" <?= so_current($activePage, 'ai_connections') ?> title="Connections &amp; Integrations"><span class="rail-link-main"><?= so_icon('link') ?><span class="rail-label">Connections</span></span></a>
+</div>
 <button type="button" class="rail-group-btn" data-sidebar-group-toggle="rail-grp-licensing" aria-expanded="true">Licensing</button>
 <div class="rail-group-items" id="rail-grp-licensing">
 <a class="rail-link" href="?page=licenses" <?= so_current($activePage, 'licenses') ?> title="Licenses"><span class="rail-link-main"><?= so_icon('key-round') ?><span class="rail-label">Licenses</span></span><span class="count"><?= count($licensesList) + (int)($vpStats['total'] ?? 0) ?></span></a>
@@ -2671,6 +2759,8 @@ if ($filterStatus !== 'all') {
       <h1>Executive Commander</h1><p>Top-level autonomous assistant governing SpectraOps fleet, finance, approvals, and agents.</p>
     <?php elseif ($activePage === 'ai_mobile'): ?>
       <h1>Mobile App &amp; QR Pairing</h1><p>Pair your SpectraOps Commander Android app, manage bearer tokens, and download signed APKs.</p>
+    <?php elseif ($activePage === 'ai_connections'): ?>
+      <h1>Connections &amp; Integrations</h1><p>Manage info@algaletech.com, official social APIs, AI brains, and webhook bridges.</p>
     <?php elseif ($activePage === 'ai_briefing'): ?>
       <h1>Morning Briefing</h1><p>Daily executive summary from the Groq CEO reporter.</p>
     <?php elseif ($activePage === 'ai_approvals'): ?>
@@ -2870,6 +2960,8 @@ if ($filterStatus !== 'all') {
     'routines'      => $aiCmdRoutines ?? [],
     'connections'   => $aiCmdConnections ?? [],
     'files'         => $aiCmdFiles ?? [],
+    'models'        => $aiCmdModels ?? [],
+    'last_routing'  => $aiCmdLastRouting ?? null,
     'form_page'     => 'overview',
     'embed'         => true,
 ]) ?>
@@ -3370,11 +3462,17 @@ if ($filterStatus !== 'all') {
     'routines'      => $aiCmdRoutines ?? [],
     'connections'   => $aiCmdConnections ?? [],
     'files'         => $aiCmdFiles ?? [],
+    'models'        => $aiCmdModels ?? [],
+    'last_routing'  => $aiCmdLastRouting ?? null,
 ]) ?>
 
 <?php elseif ($activePage === 'ai_mobile'): ?>
 <!-- ================= VIEW: AI MOBILE COMMANDER ================= -->
 <?= AiWorkforceView::renderMobileApp($aiMobDevices ?? [], $aiMobApk ?? [], (int)($aiMobAlertsCount ?? 0), $isAdmin, (string)($_SESSION['csrf_token'] ?? ''), $aiMobPairResult ?? null) ?>
+
+<?php elseif ($activePage === 'ai_connections'): ?>
+<!-- ================= VIEW: CONNECTIONS & INTEGRATIONS ================= -->
+<?= AiWorkforceView::renderConnections($aiConnReadiness ?? [], $aiConnSocialAccounts ?? [], $aiConnAppConnections ?? [], $aiConnEnvStatus ?? [], $isAdmin, (string)($_SESSION['csrf_token'] ?? ''), (string)($aiConnBaseUrl ?? '')) ?>
 
 <?php elseif ($activePage === 'ai_briefing'): ?>
 <!-- ================= VIEW: AI BRIEFING ================= -->

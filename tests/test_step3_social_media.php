@@ -120,5 +120,33 @@ assertS3(($ytAcc['status'] ?? '') === 'ready_optional' && ($readiness['channels'
 $html = AiWorkforceView::renderGrowth([], [], ['drafted_content' => 0, 'awaiting_signoff' => 0, 'total_leads' => 1, 'handed_off_leads' => 0], true, 'csrf_tok', $soc->listAccounts(), $soc->listPosts());
 assertS3(str_contains($html, 'Outbound Social Posts Ledger') && str_contains($html, 'Connected Social Channels') && !preg_match('/\son[a-z]+\s*=/i', $html), 'renderGrowth renders social channels and posts ledger with zero inline handlers');
 
+// 8. Connections & Integrations Hub: safe .env update (temp file) & renderConnections
+$tmpEnv = tempnam(sys_get_temp_dir(), 'so_env_');
+file_put_contents($tmpEnv, "DB_CONNECTION=sqlite\nIMAP_HOST=old.host\n");
+$envRes = $soc->updateEnvSettings([
+    'IMAP_HOST'    => 'mail.algaletech.com',
+    'IMAP_PASS'    => '',
+    'UNKNOWN_KEY'  => 'should_ignore',
+], $tmpEnv);
+$envContent = (string)file_get_contents($tmpEnv);
+@unlink($tmpEnv);
+assertS3(
+    $envRes['updated_keys'] === ['IMAP_HOST']
+    && str_contains($envContent, 'DB_CONNECTION=sqlite')
+    && str_contains($envContent, 'IMAP_HOST=mail.algaletech.com')
+    && !str_contains($envContent, 'UNKNOWN_KEY'),
+    'updateEnvSettings updates only whitelisted non-empty keys and preserves existing .env lines'
+);
+
+$appConns = $pdo->query("SELECT * FROM ai_app_connections ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+$connHtml = AiWorkforceView::renderConnections($readiness, $soc->listAccounts(), $appConns, ['GROQ_API_KEY' => true], true, 'csrf_tok', 'http://localhost:8080/SPECTRAOPS/public');
+assertS3(
+    str_contains($connHtml, 'info@algaletech.com')
+    && str_contains($connHtml, 'Official Social Media Channels')
+    && str_contains($connHtml, 'data-copy="#wh-meta"')
+    && !preg_match('/\son[a-z]+\s*=/i', $connHtml),
+    'renderConnections renders email, social channels, bridges, and webhooks with zero inline handlers'
+);
+
 echo "\nStep 3 Social Media Tests: {$passed} Passed, {$failed} Failed\n";
 exit($failed > 0 ? 1 : 0);

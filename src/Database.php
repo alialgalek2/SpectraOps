@@ -597,6 +597,19 @@ class Database {
 
                 // Step 7: Expand Social Channels (X, WhatsApp, Telegram, YouTube)
                 self::ensureStep7Channels($pdo, $driver);
+
+                // Step 8: Dynamic Commander Model Registry & Auto Smart Router
+                $hasModelsTbl = false;
+                try {
+                    $pdo->query("SELECT 1 FROM ai_commander_models LIMIT 1");
+                    $hasModelsTbl = true;
+                } catch (\Throwable) {}
+                if (!$hasModelsTbl) {
+                    $step8Migration = dirname(__DIR__) . '/database/migrations/' . ($driver === 'sqlite' ? '2026_12_step8_commander_models_sqlite.sql' : '2026_12_step8_commander_models.sql');
+                    if (is_file($step8Migration)) {
+                        $pdo->exec((string)file_get_contents($step8Migration));
+                    }
+                }
             } catch (\Throwable) {}
 
             // Ensure VendPulse product exists in central_products

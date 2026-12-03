@@ -1065,7 +1065,8 @@ class AiWorkforceView
         $openUsd    = (float)($pulse['open_usd'] ?? 0);
         $pendRcpt   = (int)($pulse['pending_receipts'] ?? 0);
         $memCount   = count($memories);
-        $activeBrain = (string)($cloudMeta['active_brain'] ?? 'openai/gpt-oss-120b');
+        $activeBrain = (string)($cloudMeta['active_brain'] ?? 'auto');
+        if ($activeBrain === '') $activeBrain = 'auto';
         $workerStat  = is_array($cloudMeta['worker_status'] ?? null) ? $cloudMeta['worker_status'] : [];
         $lastRun     = $workerStat['last_run'] ?? null;
         $queuedTasks = (int)($workerStat['queued_tasks'] ?? 0);
@@ -1073,15 +1074,31 @@ class AiWorkforceView
         $routines    = is_array($cloudMeta['routines'] ?? null) ? $cloudMeta['routines'] : [];
         $connections = is_array($cloudMeta['connections'] ?? null) ? $cloudMeta['connections'] : [];
         $files       = is_array($cloudMeta['files'] ?? null) ? $cloudMeta['files'] : [];
+        $regModels   = is_array($cloudMeta['models'] ?? null) ? $cloudMeta['models'] : [];
+        $lastRouting = is_array($cloudMeta['last_routing'] ?? null) ? $cloudMeta['last_routing'] : null;
         $formPage    = (string)($cloudMeta['form_page'] ?? 'ai_commander');
         $embed       = !empty($cloudMeta['embed']);
-        $brainOptions = [
-            'openai/gpt-oss-120b'                         => 'Groq · GPT-OSS 120B',
-            'qwen/qwen3.8-27b'                            => 'Groq · Qwen 3.8 27B',
-            'openai/gpt-oss-20b'                          => 'Groq · GPT-OSS 20B',
-            'openrouter/google/gemma-4-27b-it:free'       => 'OpenRouter · Gemma 4 27B (Free)',
-            'openrouter/qwen/qwen-2.5-72b-instruct:free'  => 'OpenRouter · Qwen 2.5 72B (Free)',
-        ];
+        $brainOptions = ['auto' => 'Auto (Smart Router)'];
+        if (!empty($regModels)) {
+            foreach ($regModels as $rm) {
+                if (!empty($rm['is_enabled'])) {
+                    $brainOptions[(string)$rm['model_key']] = (string)$rm['display_name'] . ' · ' . (string)$rm['tier'];
+                }
+            }
+        } else {
+            $brainOptions += [
+                'openai/gpt-oss-120b'                         => 'Groq · GPT-OSS 120B',
+                'qwen/qwen3.8-27b'                            => 'Groq · Qwen 3.8 27B',
+                'openai/gpt-oss-20b'                          => 'Groq · GPT-OSS 20B',
+                'openrouter/google/gemma-4-27b-it:free'       => 'OpenRouter · Gemma 4 27B (Free)',
+                'openrouter/qwen/qwen-2.5-72b-instruct:free'  => 'OpenRouter · Qwen 2.5 72B (Free)',
+            ];
+        }
+        $routingBadge = $activeBrain === 'auto'
+            ? ($lastRouting && !empty($lastRouting['selected_display_name'])
+                ? 'Auto → ' . (string)$lastRouting['selected_display_name'] . (!empty($lastRouting['fallback_used']) ? ' (failover)' : '')
+                : 'Auto (Smart Router)')
+            : ($brainOptions[$activeBrain] ?? $activeBrain);
         ?>
         <?php if (!$embed): ?>
         <section class="strip" aria-label="Executive Commander pulse">
@@ -1115,7 +1132,7 @@ class AiWorkforceView
               <div class="hud-bar">
                 <div class="hud-status">
                   <span class="hud-online"><span class="dot dot-ok"></span>FRIDAY ONLINE</span>
-                  <span class="pill pill-info mono"><?= so_e($activeBrain) ?> · 24/7 Cloud</span>
+                  <span class="pill pill-info mono" id="cmd-routing-badge" title="<?= so_e((string)($lastRouting['routing_reason'] ?? 'Task-based smart model routing')) ?>"><?= so_e($routingBadge) ?></span>
                   <span class="pill <?= $lastRun ? 'pill-ok' : 'pill-dead' ?>">Voice: en-GB Ready</span>
                   <span class="mono cell-sub">#<?= (int)$sessionId ?> · <?= $queuedTasks ?> queued</span>
                 </div>
@@ -1124,7 +1141,7 @@ class AiWorkforceView
                     <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
                       <input type="hidden" name="action" value="ai_cmd_switch_brain">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
-                      <select class="select" name="model" aria-label="Active Commander Brain" data-auto-submit>
+                      <select class="select" name="model" aria-label="Active Commander Brain" data-auto-submit data-cmd-brain-select>
                         <?php foreach ($brainOptions as $mVal => $mLabel): ?>
                           <option value="<?= so_e($mVal) ?>" <?= $activeBrain === $mVal ? 'selected' : '' ?>><?= so_e($mLabel) ?></option>
                         <?php endforeach; ?>
@@ -1133,6 +1150,7 @@ class AiWorkforceView
                         <?php endif; ?>
                       </select>
                     </form>
+                    <button type="button" class="btn btn-sm" data-open="#dlg-cmd-models">Manage Models</button>
                     <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
                       <input type="hidden" name="action" value="ai_cmd_run_worker">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
@@ -1485,6 +1503,114 @@ class AiWorkforceView
           <?php if (!$embed): ?>
         </div>
           <?php endif; ?>
+
+          <?php if ($isAdmin): ?>
+            <div class="overlay" id="dlg-cmd-models" role="dialog" aria-modal="true" aria-labelledby="dlg-cmd-models-title" aria-hidden="true">
+              <div class="dialog" style="max-width:780px;">
+                <div class="dialog-head">
+                  <h2 id="dlg-cmd-models-title">Friday AI Model Pool &amp; Smart Router</h2>
+                  <button type="button" class="btn btn-icon btn-sm" data-close aria-label="Close"><?= so_icon('x') ?></button>
+                </div>
+                <div class="dialog-body stack" style="gap:14px;">
+                  <div class="table-wrap">
+                    <table class="table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Model</th>
+                          <th scope="col">Provider</th>
+                          <th scope="col">Tier</th>
+                          <th scope="col">Priority</th>
+                          <th scope="col">Status</th>
+                          <th scope="col" class="col-actions"><span class="sr-only">Actions</span></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <?php if (empty($regModels)): ?>
+                          <tr><td colspan="6" class="dim">No models registered yet.</td></tr>
+                        <?php else: ?>
+                          <?php foreach ($regModels as $rm):
+                            $mEn = !empty($rm['is_enabled']);
+                          ?>
+                            <tr>
+                              <td>
+                                <div class="cell-main">
+                                  <strong><?= so_e((string)$rm['display_name']) ?></strong>
+                                  <span class="cell-sub mono"><?= so_e((string)$rm['model_key']) ?></span>
+                                </div>
+                              </td>
+                              <td class="mono"><?= so_e((string)$rm['provider']) ?></td>
+                              <td><span class="pill pill-info mono"><?= so_e((string)$rm['tier']) ?></span></td>
+                              <td class="num mono"><?= (int)($rm['priority'] ?? 100) ?></td>
+                              <td><span class="pill <?= $mEn ? 'pill-ok' : 'pill-dead' ?>"><?= $mEn ? 'Enabled' : 'Disabled' ?></span></td>
+                              <td class="col-actions">
+                                <div class="btn-row">
+                                  <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
+                                    <input type="hidden" name="action" value="ai_cmd_toggle_model">
+                                    <input type="hidden" name="model_id" value="<?= (int)$rm['id'] ?>">
+                                    <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                                    <button type="submit" class="btn btn-sm <?= $mEn ? 'btn-ghost' : 'btn-primary' ?>" data-cmd-model-toggle="<?= (int)$rm['id'] ?>"><?= $mEn ? 'Disable' : 'Enable' ?></button>
+                                  </form>
+                                  <?php if (empty($rm['is_builtin'])): ?>
+                                    <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
+                                      <input type="hidden" name="action" value="ai_cmd_delete_model">
+                                      <input type="hidden" name="model_id" value="<?= (int)$rm['id'] ?>">
+                                      <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                                      <button type="submit" class="btn btn-sm btn-danger" data-cmd-model-delete="<?= (int)$rm['id'] ?>" data-confirm="Remove custom model <?= so_e((string)$rm['display_name']) ?>?">Remove</button>
+                                    </form>
+                                  <?php endif; ?>
+                                </div>
+                              </td>
+                            </tr>
+                          <?php endforeach; ?>
+                        <?php endif; ?>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="stack" style="gap:10px; padding-top:10px; border-top:1px solid var(--line);" data-cmd-model-form>
+                    <input type="hidden" name="action" value="ai_cmd_save_model">
+                    <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                    <strong style="font-size:13px;">Add / Update Custom Model</strong>
+                    <div class="grid-2" style="gap:10px;">
+                      <div class="field"><label for="cmd-m-key">Model ID / Key</label><input class="input mono" id="cmd-m-key" name="model_key" type="text" placeholder="e.g. llama-3.3-70b-versatile or gpt-4o-mini" required></div>
+                      <div class="field"><label for="cmd-m-name">Display Name</label><input class="input" id="cmd-m-name" name="display_name" type="text" placeholder="e.g. Groq · Llama 3.3 70B" required></div>
+                    </div>
+                    <div class="grid-3" style="gap:10px;">
+                      <div class="field">
+                        <label for="cmd-m-prov">Provider</label>
+                        <select class="select" id="cmd-m-prov" name="provider">
+                          <option value="groq">Groq</option>
+                          <option value="openrouter">OpenRouter</option>
+                          <option value="openai">OpenAI</option>
+                          <option value="gemini">Google Gemini</option>
+                          <option value="anthropic">Anthropic</option>
+                          <option value="custom_openai_compatible">Custom OpenAI-Compatible</option>
+                        </select>
+                      </div>
+                      <div class="field">
+                        <label for="cmd-m-tier">Routing Tier</label>
+                        <select class="select" id="cmd-m-tier" name="tier">
+                          <option value="fast">fast (quick status/voice)</option>
+                          <option value="balanced" selected>balanced (tools &amp; ops)</option>
+                          <option value="reasoning">reasoning (deep planning)</option>
+                          <option value="coding">coding (hotfix &amp; debug)</option>
+                        </select>
+                      </div>
+                      <div class="field"><label for="cmd-m-prio">Priority (higher = preferred)</label><input class="input mono" id="cmd-m-prio" name="priority" type="number" value="110" min="1" max="1000"></div>
+                    </div>
+                    <div class="grid-2" style="gap:10px;">
+                      <div class="field"><label for="cmd-m-url">Custom Base URL (optional)</label><input class="input mono" id="cmd-m-url" name="base_url" type="url" placeholder="https://api.example.com/v1"></div>
+                      <div class="field"><label for="cmd-m-key-override">API Key Override (optional)</label><input class="input mono" id="cmd-m-key-override" name="api_key" type="password" placeholder="Leave blank to use .env key"></div>
+                    </div>
+                    <div class="btn-row">
+                      <button type="submit" class="btn btn-primary btn-sm">Save Model to Pool</button>
+                      <button type="button" class="btn btn-sm" data-close>Close</button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            </div>
+          <?php endif; ?>
         <?php
         return (string)ob_get_clean();
     }
@@ -1615,6 +1741,268 @@ class AiWorkforceView
                   <?php endif; ?>
                 </tbody>
               </table>
+            </div>
+          </section>
+        </div>
+        <?php
+        return (string)ob_get_clean();
+    }
+
+    public static function renderConnections(array $readiness, array $socialAccounts, array $appConnections, array $envStatus, bool $isAdmin, string $csrfToken, string $baseUrl = ''): string
+    {
+        ob_start();
+        $channels = $readiness['channels'] ?? [];
+        $emailCh = $channels['email_info_algaletech'] ?? [];
+        $imapOk = ($emailCh['imap'] ?? '') === 'configured';
+        $smtpOk = ($emailCh['smtp'] ?? '') === 'configured';
+        $cpOk   = ($emailCh['cpanel'] ?? '') === 'configured';
+
+        $socialConnected = 0;
+        foreach (['facebook', 'instagram', 'linkedin', 'x', 'whatsapp', 'telegram', 'youtube'] as $p) {
+            if (($channels[$p]['status'] ?? '') === 'connected') {
+                $socialConnected++;
+            }
+        }
+        $enabledBridges = count(array_filter($appConnections, fn($c) => !empty($c['is_enabled'])));
+        $base = rtrim($baseUrl !== '' ? $baseUrl : 'https://spectraops.algaletech.com/public', '/');
+        ?>
+        <section class="strip" aria-label="Connections summary">
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot <?= ($imapOk && $smtpOk) ? 'dot-ok' : 'dot-warn' ?>"></span>Official Email</span>
+            <div class="strip-value <?= ($imapOk && $smtpOk) ? 'is-ok' : 'is-warn' ?>"><?= ($imapOk && $smtpOk) ? 'Ready' : 'Pending' ?></div>
+            <div class="strip-sub">info@algaletech.com (IMAP <?= $imapOk ? 'ok' : 'off' ?> · SMTP <?= $smtpOk ? 'ok' : 'off' ?>)</div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot <?= $socialConnected > 0 ? 'dot-ok' : 'dot-accent' ?>"></span>Social Channels</span>
+            <div class="strip-value is-info"><?= $socialConnected ?> / 7</div>
+            <div class="strip-sub">FB, IG, LinkedIn, X, WA, TG, YT</div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot <?= !empty($envStatus['GROQ_API_KEY']) ? 'dot-ok' : 'dot-crit' ?>"></span>AI Brains</span>
+            <div class="strip-value <?= !empty($envStatus['GROQ_API_KEY']) ? 'is-ok' : 'is-crit' ?>"><?= !empty($envStatus['GROQ_API_KEY']) ? 'Online' : 'Missing' ?></div>
+            <div class="strip-sub">Groq <?= !empty($envStatus['GROQ_API_KEY']) ? 'set' : 'unset' ?> · OpenRouter <?= !empty($envStatus['OPENROUTER_API_KEY']) ? 'set' : 'unset' ?></div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot dot-accent"></span>App Bridges</span>
+            <div class="strip-value"><?= $enabledBridges ?> / <?= count($appConnections) ?></div>
+            <div class="strip-sub">Email, Composio, WordPress</div>
+          </div>
+        </section>
+
+        <div class="content">
+          <div class="grid-2">
+            <section class="panel">
+              <div class="panel-head">
+                <h2>Corporate Email · info@algaletech.com</h2>
+                <div class="btn-row">
+                  <span class="pill <?= $imapOk ? 'pill-ok' : 'pill-warn' ?>">IMAP: <?= $imapOk ? 'Configured' : 'Missing' ?></span>
+                  <span class="pill <?= $smtpOk ? 'pill-ok' : 'pill-warn' ?>">SMTP: <?= $smtpOk ? 'Configured' : 'Missing' ?></span>
+                  <span class="pill <?= $cpOk ? 'pill-ok' : 'pill-dead' ?>">cPanel: <?= $cpOk ? 'Configured' : 'Optional' ?></span>
+                </div>
+              </div>
+              <div class="panel-body">
+                <?php if ($isAdmin): ?>
+                  <form method="post" action="dashboard.php?page=ai_connections" class="stack" style="gap:10px;">
+                    <input type="hidden" name="action" value="ai_conn_save_email">
+                    <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                    <div class="grid-2" style="gap:10px;">
+                      <div class="field"><label for="conn-imap-host">IMAP Host</label><input class="input mono" id="conn-imap-host" name="imap_host" type="text" value="<?= so_e((string)($envStatus['IMAP_HOST_VAL'] ?? '')) ?>" placeholder="mail.algaletech.com"></div>
+                      <div class="field"><label for="conn-imap-port">IMAP Port</label><input class="input mono" id="conn-imap-port" name="imap_port" type="number" value="<?= so_e((string)($envStatus['IMAP_PORT_VAL'] ?? '993')) ?>"></div>
+                    </div>
+                    <div class="grid-2" style="gap:10px;">
+                      <div class="field"><label for="conn-smtp-host">SMTP Host</label><input class="input mono" id="conn-smtp-host" name="smtp_host" type="text" value="<?= so_e((string)($envStatus['SMTP_HOST_VAL'] ?? 'mail.algaletech.com')) ?>" placeholder="mail.algaletech.com"></div>
+                      <div class="field"><label for="conn-smtp-port">SMTP Port</label><input class="input mono" id="conn-smtp-port" name="smtp_port" type="number" value="<?= so_e((string)($envStatus['SMTP_PORT_VAL'] ?? '587')) ?>"></div>
+                    </div>
+                    <div class="grid-2" style="gap:10px;">
+                      <div class="field"><label for="conn-imap-pass">IMAP Password (blank keeps current)</label><input class="input mono" id="conn-imap-pass" name="imap_pass" type="password" placeholder="<?= $imapOk ? '•••••••• (configured)' : 'Enter info@algaletech.com password' ?>"></div>
+                      <div class="field"><label for="conn-smtp-pass">SMTP Password (blank keeps current)</label><input class="input mono" id="conn-smtp-pass" name="smtp_pass" type="password" placeholder="<?= $smtpOk ? '•••••••• (configured)' : 'Enter SMTP password' ?>"></div>
+                    </div>
+                    <div class="grid-2" style="gap:10px;">
+                      <div class="field"><label for="conn-cp-host">cPanel Host (optional)</label><input class="input mono" id="conn-cp-host" name="cpanel_host" type="text" value="<?= so_e((string)($envStatus['CPANEL_HOST_VAL'] ?? '')) ?>" placeholder="algaletech.com"></div>
+                      <div class="field"><label for="conn-cp-user">cPanel User</label><input class="input mono" id="conn-cp-user" name="cpanel_user" type="text" value="<?= so_e((string)($envStatus['CPANEL_USER_VAL'] ?? '')) ?>" placeholder="cpanel username"></div>
+                    </div>
+                    <div class="field"><label for="conn-cp-tok">cPanel API Token (blank keeps current)</label><input class="input mono" id="conn-cp-tok" name="cpanel_api_token" type="password" placeholder="<?= $cpOk ? '•••••••• (configured)' : 'Paste cPanel API token' ?>"></div>
+                    <div class="btn-row">
+                      <button type="submit" class="btn btn-primary btn-sm">Save Email Settings</button>
+                    </div>
+                  </form>
+                  <form method="post" action="dashboard.php?page=ai_connections" class="inline" style="margin-top:10px;">
+                    <input type="hidden" name="action" value="ai_conn_test_email">
+                    <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                    <button type="submit" class="btn btn-sm"><?= so_icon('activity') ?>Test Email Connection</button>
+                  </form>
+                <?php else: ?>
+                  <p class="dim">Administrator role required to edit email credentials.</p>
+                <?php endif; ?>
+              </div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <h2>AI Brains &amp; External Bridges</h2>
+                <small><?= count($appConnections) ?> connectors</small>
+              </div>
+              <div class="panel-body stack" style="gap:12px;">
+                <ul class="checks">
+                  <?php foreach ($appConnections as $conn):
+                    $en = !empty($conn['is_enabled']);
+                  ?>
+                    <li>
+                      <span class="<?= $en ? 'ic-ok' : 'ic-warn' ?>"><?= so_icon($en ? 'circle-check' : 'circle-x') ?></span>
+                      <span>
+                        <strong><?= so_e((string)$conn['display_name']) ?></strong>
+                        <span class="cell-sub mono"><?= so_e((string)$conn['provider']) ?><?= !empty($conn['last_checked_at']) ? ' · checked ' . so_e((string)$conn['last_checked_at']) : '' ?></span>
+                      </span>
+                      <?php if ($isAdmin): ?>
+                        <form method="post" action="dashboard.php?page=ai_connections" class="inline">
+                          <input type="hidden" name="action" value="ai_cmd_toggle_connection">
+                          <input type="hidden" name="return_page" value="ai_connections">
+                          <input type="hidden" name="provider" value="<?= so_e((string)$conn['provider']) ?>">
+                          <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                          <button type="submit" class="btn btn-sm <?= $en ? 'btn-ghost' : 'btn-primary' ?>"><?= $en ? 'Disable' : 'Enable' ?></button>
+                        </form>
+                      <?php else: ?>
+                        <span class="pill <?= $en ? 'pill-ok' : 'pill-dead' ?>"><?= $en ? 'On' : 'Off' ?></span>
+                      <?php endif; ?>
+                    </li>
+                  <?php endforeach; ?>
+                </ul>
+
+                <?php if ($isAdmin): ?>
+                  <form method="post" action="dashboard.php?page=ai_connections" class="stack" style="gap:8px; padding-top:8px; border-top:1px solid var(--line);">
+                    <input type="hidden" name="action" value="ai_conn_save_bridges">
+                    <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                    <div class="grid-2" style="gap:8px;">
+                      <div class="field"><label for="conn-groq">Groq API Key</label><input class="input mono" id="conn-groq" name="groq_api_key" type="password" placeholder="<?= !empty($envStatus['GROQ_API_KEY']) ? '•••••••• (set)' : 'gsk_...' ?>"></div>
+                      <div class="field"><label for="conn-or">OpenRouter API Key</label><input class="input mono" id="conn-or" name="openrouter_api_key" type="password" placeholder="<?= !empty($envStatus['OPENROUTER_API_KEY']) ? '•••••••• (set)' : 'sk-or-...' ?>"></div>
+                    </div>
+                    <div class="grid-2" style="gap:8px;">
+                      <div class="field"><label for="conn-tg-tok">Telegram Bot Token</label><input class="input mono" id="conn-tg-tok" name="telegram_bot_token" type="password" placeholder="<?= !empty($envStatus['TELEGRAM_BOT_TOKEN']) ? '•••••••• (set)' : '123456:ABC...' ?>"></div>
+                      <div class="field"><label for="conn-tg-sec">Telegram Webhook Secret</label><input class="input mono" id="conn-tg-sec" name="telegram_webhook_secret" type="password" placeholder="<?= !empty($envStatus['TELEGRAM_WEBHOOK_SECRET']) ? '•••••••• (set)' : 'Random secret' ?>"></div>
+                    </div>
+                    <div class="grid-2" style="gap:8px;">
+                      <div class="field"><label for="conn-wa-id">WhatsApp Phone Number ID</label><input class="input mono" id="conn-wa-id" name="whatsapp_phone_number_id" type="text" value="<?= so_e((string)($envStatus['WHATSAPP_PHONE_ID_VAL'] ?? '')) ?>" placeholder="Phone Number ID"></div>
+                      <div class="field"><label for="conn-meta-ver">Meta Webhook Verify Token</label><input class="input mono" id="conn-meta-ver" name="meta_webhook_verify_token" type="password" placeholder="<?= !empty($envStatus['META_WEBHOOK_VERIFY_TOKEN']) ? '•••••••• (set)' : 'Verify token' ?>"></div>
+                    </div>
+                    <div class="grid-2" style="gap:8px;">
+                      <div class="field"><label for="conn-comp">Composio API Key</label><input class="input mono" id="conn-comp" name="composio_api_key" type="password" placeholder="<?= !empty($envStatus['COMPOSIO_API_KEY']) ? '•••••••• (set)' : 'Optional' ?>"></div>
+                      <div class="field"><label for="conn-wp">WPVibe Webhook URL</label><input class="input mono" id="conn-wp" name="wpvibe_webhook_url" type="url" value="<?= so_e((string)($envStatus['WPVIBE_URL_VAL'] ?? '')) ?>" placeholder="https://www.algaletech.com/..."></div>
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-sm">Update AI &amp; Bridge Keys</button>
+                  </form>
+                <?php endif; ?>
+              </div>
+            </section>
+          </div>
+
+          <section class="panel" style="margin-top:16px;">
+            <div class="panel-head">
+              <h2>Official Social Media Channels</h2>
+              <div class="btn-row">
+                <?php if ($isAdmin): ?>
+                  <form method="post" action="dashboard.php?page=ai_connections" class="inline">
+                    <input type="hidden" name="action" value="ai_social_sync">
+                    <input type="hidden" name="return_page" value="ai_connections">
+                    <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                    <button type="submit" class="btn btn-sm"><?= so_icon('rotate-cw') ?>Sync Engagement</button>
+                  </form>
+                <?php endif; ?>
+              </div>
+            </div>
+            <div class="panel-body stack" style="gap:12px;">
+              <div class="btn-row" style="flex-wrap:wrap; gap:8px;">
+                <?php foreach (['facebook' => 'Facebook', 'instagram' => 'Instagram', 'linkedin' => 'LinkedIn', 'x' => 'X', 'whatsapp' => 'WhatsApp', 'telegram' => 'Telegram', 'youtube' => 'YouTube'] as $pKey => $pLabel):
+                  $pStat = (string)($channels[$pKey]['status'] ?? 'not_connected');
+                  $pCls = $pStat === 'connected' ? 'pill-ok' : ($pStat === 'ready_optional' ? 'pill-dead' : 'pill-warn');
+                ?>
+                  <span class="pill <?= $pCls ?>"><?= so_e($pLabel) ?>: <?= so_e($pStat) ?></span>
+                <?php endforeach; ?>
+              </div>
+
+              <div class="table-wrap">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Platform</th>
+                      <th scope="col">Account Name</th>
+                      <th scope="col">External ID / Handle</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Last Synced</th>
+                      <th scope="col" class="col-actions"><span class="sr-only">Action</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <?php if (empty($socialAccounts)): ?>
+                      <tr><td colspan="6" class="dim">No social channels connected yet. Use the form below to connect official APIs or sandbox_ tokens.</td></tr>
+                    <?php else: ?>
+                      <?php foreach ($socialAccounts as $acc):
+                        $st = (string)($acc['status'] ?? 'disconnected');
+                        $pill = $st === 'connected' ? 'pill-ok' : ($st === 'ready_optional' ? 'pill-dead' : 'pill-warn');
+                      ?>
+                        <tr>
+                          <td class="mono"><?= so_e((string)$acc['platform']) ?></td>
+                          <td><strong><?= so_e((string)$acc['account_name']) ?></strong></td>
+                          <td class="mono"><?= so_e((string)$acc['account_external_id']) ?></td>
+                          <td><span class="pill <?= $pill ?>"><?= so_e($st) ?></span></td>
+                          <td class="mono"><?= so_e((string)($acc['last_synced_at'] ?: 'Never')) ?></td>
+                          <td class="col-actions">
+                            <?php if ($isAdmin && $st === 'connected'): ?>
+                              <form method="post" action="dashboard.php?page=ai_connections" class="inline">
+                                <input type="hidden" name="action" value="ai_social_disconnect">
+                                <input type="hidden" name="return_page" value="ai_connections">
+                                <input type="hidden" name="account_id" value="<?= (int)$acc['id'] ?>">
+                                <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                                <button type="submit" class="btn btn-sm btn-danger" data-confirm="Disconnect <?= so_e((string)$acc['account_name']) ?>?">Disconnect</button>
+                              </form>
+                            <?php endif; ?>
+                          </td>
+                        </tr>
+                      <?php endforeach; ?>
+                    <?php endif; ?>
+                  </tbody>
+                </table>
+              </div>
+
+              <?php if ($isAdmin): ?>
+                <form method="post" action="dashboard.php?page=ai_connections" class="btn-row" style="flex-wrap:wrap; gap:8px; padding-top:8px; border-top:1px solid var(--line);">
+                  <input type="hidden" name="action" value="ai_social_connect">
+                  <input type="hidden" name="return_page" value="ai_connections">
+                  <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                  <select class="select" name="platform" aria-label="Platform">
+                    <option value="facebook">Facebook Page</option>
+                    <option value="instagram">Instagram Business</option>
+                    <option value="linkedin">LinkedIn Company</option>
+                    <option value="x">X (Twitter)</option>
+                    <option value="whatsapp">WhatsApp Business</option>
+                    <option value="telegram">Telegram Channel</option>
+                    <option value="youtube">YouTube (Optional)</option>
+                  </select>
+                  <input class="input" type="text" name="account_name" placeholder="Account name e.g. Algale Tech Official" required>
+                  <input class="input mono" type="text" name="account_external_id" placeholder="Page / IG / Chat / Org ID" required>
+                  <input class="input mono" type="password" name="access_token" placeholder="Official Access Token (or sandbox_...)" required>
+                  <button type="submit" class="btn btn-primary btn-sm">Connect / Update Channel</button>
+                </form>
+              <?php endif; ?>
+            </div>
+          </section>
+
+          <section class="panel" style="margin-top:16px;">
+            <div class="panel-head"><h2>Inbound Webhook Endpoints</h2><small>Copy into Meta, Telegram, or Email router</small></div>
+            <div class="panel-body grid-2" style="gap:10px;">
+              <?php foreach ([
+                'wh-meta'  => ['Meta (FB / IG)', $base . '/api/ai/webhooks/meta'],
+                'wh-wa'    => ['WhatsApp Cloud', $base . '/api/ai/webhooks/whatsapp'],
+                'wh-tg'    => ['Telegram Bot', $base . '/api/ai/webhooks/telegram'],
+                'wh-email' => ['Email Inbound', $base . '/api/ai/webhooks/email-inbound'],
+              ] as $whId => [$whLabel, $whUrl]): ?>
+                <div class="field">
+                  <label for="<?= so_e($whId) ?>"><?= so_e($whLabel) ?></label>
+                  <div class="btn-row" style="gap:6px;">
+                    <input class="input mono" id="<?= so_e($whId) ?>" type="text" readonly value="<?= so_e($whUrl) ?>">
+                    <button type="button" class="btn btn-sm" data-copy="#<?= so_e($whId) ?>">Copy</button>
+                  </div>
+                </div>
+              <?php endforeach; ?>
             </div>
           </section>
         </div>

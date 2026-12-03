@@ -37,19 +37,28 @@ class CloudWorkerService
         $this->llmTransport = $llmTransport;
     }
 
-    public function callLlmChat(string $model, array $messages, ?array $tools = null, bool $jsonMode = false): array
+    public function callLlmChat(string $model, array $messages, ?array $tools = null, bool $jsonMode = false, array $modelConfig = []): array
     {
+        $providerHint = strtolower(trim((string)($modelConfig['provider'] ?? '')));
         if ($this->llmTransport !== null) {
             $resp = ($this->llmTransport)($messages, $tools ?? [], $model, $jsonMode);
-            $provider = str_starts_with($model, 'openrouter/') ? 'openrouter' : 'groq';
+            $provider = $providerHint !== '' ? $providerHint : (str_starts_with($model, 'openrouter/') ? 'openrouter' : 'groq');
             return ['data' => $resp, 'provider' => $provider, 'model' => $model];
         }
 
-        if (str_starts_with($model, 'openrouter/')) {
-            $orModel = substr($model, strlen('openrouter/'));
+        $customUrl = trim((string)($modelConfig['base_url'] ?? ''));
+        $customKey = trim((string)($modelConfig['api_key'] ?? ''));
+        if ($providerHint === '') {
+            $providerHint = str_starts_with($model, 'openrouter/') ? 'openrouter' : 'groq';
+        }
+
+        if ($providerHint === 'openrouter' || str_starts_with($model, 'openrouter/')) {
+            $orModel = str_starts_with($model, 'openrouter/') ? substr($model, strlen('openrouter/')) : $model;
+            $url = $customUrl !== '' ? rtrim($customUrl, '/') . '/chat/completions' : 'https://openrouter.ai/api/v1/chat/completions';
+            $key = $customKey !== '' ? $customKey : $this->env('OPENROUTER_API_KEY');
             $data = $this->postChatCompletion(
-                'https://openrouter.ai/api/v1/chat/completions',
-                $this->env('OPENROUTER_API_KEY'),
+                $url,
+                $key,
                 $orModel,
                 $messages,
                 $tools,
@@ -59,11 +68,45 @@ class CloudWorkerService
             return ['data' => $data, 'provider' => 'openrouter', 'model' => $model];
         }
 
-        $groqBase = rtrim($this->env('GROQ_BASE_URL', 'https://api.groq.com/openai/v1'), '/');
+        if ($providerHint === 'openai' || $providerHint === 'gemini' || $providerHint === 'custom_openai_compatible') {
+            $defaultBase = match ($providerHint) {
+                'gemini' => 'https://generativelanguage.googleapis.com/v1beta/openai',
+                'openai' => 'https://api.openai.com/v1',
+                default  => '',
+            };
+            $base = rtrim($customUrl !== '' ? $customUrl : $defaultBase, '/');
+            if ($base === '') {
+                throw new RuntimeException("Base URL is required for custom_openai_compatible model '{$model}'.", 400);
+            }
+            $envKey = match ($providerHint) {
+                'gemini' => $this->env('GEMINI_API_KEY'),
+                'openai' => $this->env('OPENAI_API_KEY'),
+                default  => $this->env('GROQ_API_KEY'),
+            };
+            $key = $customKey !== '' ? $customKey : $envKey;
+            $endpoint = str_ends_with($base, '/chat/completions') ? $base : "{$base}/chat/completions";
+            $data = $this->postChatCompletion($endpoint, $key, $model, $messages, $tools, $jsonMode);
+            return ['data' => $data, 'provider' => $providerHint, 'model' => $model];
+        }
+
+        if ($providerHint === 'anthropic') {
+            $key = $customKey !== '' ? $customKey : $this->env('ANTHROPIC_API_KEY');
+            if ($customUrl !== '') {
+                $base = rtrim($customUrl, '/');
+                $endpoint = str_ends_with($base, '/chat/completions') ? $base : "{$base}/chat/completions";
+                $data = $this->postChatCompletion($endpoint, $key, $model, $messages, $tools, $jsonMode);
+                return ['data' => $data, 'provider' => 'anthropic', 'model' => $model];
+            }
+            $data = $this->postAnthropicCompletion($key, $model, $messages);
+            return ['data' => $data, 'provider' => 'anthropic', 'model' => $model];
+        }
+
+        $groqBase = rtrim($customUrl !== '' ? $customUrl : $this->env('GROQ_BASE_URL', 'https://api.groq.com/openai/v1'), '/');
+        $groqKey = $customKey !== '' ? $customKey : $this->env('GROQ_API_KEY');
         try {
             $data = $this->postChatCompletion(
                 "{$groqBase}/chat/completions",
-                $this->env('GROQ_API_KEY'),
+                $groqKey,
                 $model,
                 $messages,
                 $tools,
@@ -72,7 +115,7 @@ class CloudWorkerService
             return ['data' => $data, 'provider' => 'groq', 'model' => $model];
         } catch (RuntimeException $e) {
             $orKey = $this->env('OPENROUTER_API_KEY');
-            if ($e->getCode() === 429 && $orKey !== '') {
+            if ($e->getCode() === 429 && $orKey !== '' && empty($modelConfig)) {
                 $fallback = $this->env('OPENROUTER_FALLBACK_MODEL', 'google/gemma-4-27b-it:free');
                 $data = $this->postChatCompletion(
                     'https://openrouter.ai/api/v1/chat/completions',
@@ -351,6 +394,51 @@ class CloudWorkerService
             throw new RuntimeException('Invalid JSON from LLM API.');
         }
         return $decoded;
+    }
+
+    private function postAnthropicCompletion(string $apiKey, string $model, array $messages): array
+    {
+        if ($apiKey === '') {
+            throw new RuntimeException('Missing Anthropic API key.', 500);
+        }
+        $system = '';
+        $antMsgs = [];
+        foreach ($messages as $m) {
+            $r = (string)($m['role'] ?? 'user');
+            $c = (string)($m['content'] ?? '');
+            if ($r === 'system') {
+                $system .= ($system !== '' ? "\n\n" : '') . $c;
+            } elseif ($r === 'user' || $r === 'assistant') {
+                $antMsgs[] = ['role' => $r, 'content' => $c];
+            }
+        }
+        $payload = ['model' => $model, 'max_tokens' => 2048, 'messages' => $antMsgs ?: [['role' => 'user', 'content' => 'Hello']]];
+        if ($system !== '') $payload['system'] = $system;
+
+        $ch = curl_init('https://api.anthropic.com/v1/messages');
+        curl_setopt_array($ch, [
+            CURLOPT_POST           => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 60,
+            CURLOPT_HTTPHEADER     => ['Content-Type: application/json', 'x-api-key: ' . $apiKey, 'anthropic-version: 2023-06-01'],
+            CURLOPT_POSTFIELDS     => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ]);
+        $raw = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        unset($ch);
+        $decoded = json_decode((string)$raw, true);
+        if ($raw === false || $code < 200 || $code >= 300 || !is_array($decoded)) {
+            throw new RuntimeException("Anthropic API failed (HTTP {$code})", $code > 0 ? $code : 500);
+        }
+        $text = (string)($decoded['content'][0]['text'] ?? '');
+        return [
+            'model'   => $model,
+            'choices' => [['message' => ['role' => 'assistant', 'content' => $text]]],
+            'usage'   => [
+                'prompt_tokens'     => (int)($decoded['usage']['input_tokens'] ?? 0),
+                'completion_tokens' => (int)($decoded['usage']['output_tokens'] ?? 0),
+            ],
+        ];
     }
 
     private function isWorkflowDue(array $wf, DateTimeImmutable $nowCat): bool

@@ -659,7 +659,7 @@ class CommanderToolRegistry
         $now = $this->nowExpr();
         $this->pdo->prepare("UPDATE ai_agents SET model = ?, updated_at = {$now} WHERE slug = 'executive-commander'")
             ->execute([substr($model, 0, 120)]);
-        $provider = str_starts_with($model, 'openrouter/') ? 'openrouter' : 'groq';
+        $provider = $model === 'auto' ? 'auto' : (str_starts_with($model, 'openrouter/') ? 'openrouter' : 'groq');
         return ['ok' => true, 'active_model' => $model, 'provider' => $provider];
     }
 

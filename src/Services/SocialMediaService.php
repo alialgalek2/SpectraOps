@@ -394,6 +394,120 @@ class SocialMediaService
         return ['ok' => true, 'channels' => $channels];
     }
 
+    /**
+     * Safely update whitelisted keys in .env without touching unrelated settings.
+     * Blank values are skipped so existing secrets are preserved.
+     */
+    public function updateEnvSettings(array $pairs, ?string $envPath = null): array
+    {
+        $allowed = [
+            'IMAP_HOST', 'IMAP_PORT', 'IMAP_USER', 'IMAP_PASS',
+            'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM',
+            'CPANEL_HOST', 'CPANEL_USER', 'CPANEL_API_TOKEN',
+            'GROQ_API_KEY', 'OPENROUTER_API_KEY',
+            'TELEGRAM_BOT_TOKEN', 'TELEGRAM_WEBHOOK_SECRET',
+            'META_WEBHOOK_VERIFY_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_ACCESS_TOKEN',
+            'COMPOSIO_API_KEY', 'WPVIBE_WEBHOOK_URL',
+        ];
+        $path = $envPath ?? (dirname(__DIR__, 2) . '/.env');
+        $lines = is_file($path) ? (file($path, FILE_IGNORE_NEW_LINES) ?: []) : [];
+        $updated = [];
+
+        foreach ($pairs as $k => $v) {
+            if (!in_array($k, $allowed, true)) {
+                continue;
+            }
+            $val = str_replace(["\r", "\n"], '', trim((string)$v));
+            if ($val === '') {
+                continue;
+            }
+            $needsQuotes = preg_match('/[\s#"\'\\\\]/', $val) === 1;
+            $formatted = $needsQuotes ? '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], $val) . '"' : $val;
+            $lineStr = "{$k}={$formatted}";
+            $found = false;
+            foreach ($lines as $idx => $line) {
+                if (preg_match('/^\s*' . preg_quote($k, '/') . '\s*=/', $line)) {
+                    $lines[$idx] = $lineStr;
+                    $found = true;
+                    break;
+                }
+            }
+            if (!$found) {
+                $lines[] = $lineStr;
+            }
+            putenv("{$k}={$val}");
+            $_ENV[$k] = $val;
+            $updated[] = $k;
+        }
+
+        if (!empty($updated)) {
+            $dir = dirname($path);
+            if (!is_dir($dir)) {
+                @mkdir($dir, 0755, true);
+            }
+            if (@file_put_contents($path, implode("\n", $lines) . "\n", LOCK_EX) === false) {
+                throw new RuntimeException('Failed to write .env file. Check file permissions.');
+            }
+        }
+        return ['ok' => true, 'updated_keys' => $updated];
+    }
+
+    public function testEmailConnection(): array
+    {
+        $imapHost = trim((string)(getenv('IMAP_HOST') ?: ''));
+        $imapPort = (int)(getenv('IMAP_PORT') ?: 993);
+        $imapPass = trim((string)(getenv('IMAP_PASS') ?: ''));
+        $smtpHost = trim((string)(getenv('SMTP_HOST') ?: ''));
+        $smtpPort = (int)(getenv('SMTP_PORT') ?: 587);
+        $cpHost   = trim((string)(getenv('CPANEL_HOST') ?: ''));
+        $cpUser   = trim((string)(getenv('CPANEL_USER') ?: ''));
+        $cpTok    = trim((string)(getenv('CPANEL_API_TOKEN') ?: ''));
+
+        $results = ['imap' => 'not_configured', 'smtp' => 'not_configured', 'cpanel' => 'not_configured'];
+
+        if ($imapHost !== '' && $imapPass !== '') {
+            if (function_exists('imap_open')) {
+                $mbox = @imap_open("{{$imapHost}:{$imapPort}/imap/ssl}INBOX", 'info@algaletech.com', $imapPass, OP_HALFOPEN, 1);
+                if ($mbox) {
+                    @imap_close($mbox);
+                    $results['imap'] = 'ok';
+                } else {
+                    $results['imap'] = 'failed: ' . (string)imap_last_error();
+                }
+            } else {
+                $sock = @fsockopen(($imapPort === 993 ? 'ssl://' : '') . $imapHost, $imapPort, $en, $es, 4);
+                $results['imap'] = $sock ? 'tcp_ok (php-imap ext missing)' : "failed: {$es}";
+                if ($sock) @fclose($sock);
+            }
+        }
+
+        if ($smtpHost !== '') {
+            $sock = @fsockopen(($smtpPort === 465 ? 'ssl://' : '') . $smtpHost, $smtpPort, $en, $es, 4);
+            $results['smtp'] = $sock ? 'ok' : "failed: {$es}";
+            if ($sock) @fclose($sock);
+        }
+
+        if ($cpHost !== '' && $cpUser !== '' && $cpTok !== '' && function_exists('curl_init')) {
+            $ch = curl_init("https://{$cpHost}:2083/execute/Email/list_pops?regex=" . rawurlencode('info@algaletech.com'));
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT        => 6,
+                CURLOPT_HTTPHEADER     => ["Authorization: cpanel {$cpUser}:{$cpTok}"],
+            ]);
+            $raw = @curl_exec($ch);
+            $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            unset($ch);
+            $results['cpanel'] = ($code >= 200 && $code < 300 && str_contains((string)$raw, 'info')) ? 'ok' : "http_{$code}";
+        }
+
+        $now = $this->nowExpr();
+        $enabled = ($results['imap'] === 'ok' || $results['smtp'] === 'ok') ? 1 : 0;
+        $this->pdo->prepare("UPDATE ai_app_connections SET is_enabled = ?, last_checked_at = {$now}, updated_at = {$now} WHERE provider = 'corporate_email_imap_smtp'")
+            ->execute([$enabled]);
+
+        return ['ok' => true, 'results' => $results];
+    }
+
     private function httpGetJson(string $url, array $headers): array
     {
         $ch = curl_init($url);
