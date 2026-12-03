@@ -14,7 +14,8 @@
         ]
     },
     "files.associations": {
-        "database/migrations/*_sqlite.sql": "sqlite",
-        "database/migrations/*.sql": "mysql"
-    }
+        "**/*_sqlite.sql": "sqlite",
+        "**/*.sql": "mysql"
+    },
+    "mssql.intelliSense.enableIntelliSense": false
 }
