@@ -1367,7 +1367,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
 }
 
 // Action: AI Workforce control-plane actions
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['ai_trigger_briefing', 'ai_decide_approval', 'ai_toggle_agent', 'ai_save_agent', 'ai_save_kb', 'ai_toggle_kb', 'ai_delete_kb', 'ai_convert_to_invoice', 'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder', 'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop', 'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_memory', 'ai_cmd_edit_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection', 'ai_cmd_upload_file', 'ai_mob_pair_create', 'ai_mob_revoke', 'ai_social_connect', 'ai_social_disconnect', 'ai_social_publish', 'ai_social_sync'], true)) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_starts_with((string)($_POST['action'] ?? ''), 'ai_')) {
     $aiAction = (string)$_POST['action'];
     $uRole = strtolower((string)($_SESSION['fleet_user_role'] ?? 'viewer'));
     $uid = (int)($_SESSION['fleet_user_id'] ?? 0);
