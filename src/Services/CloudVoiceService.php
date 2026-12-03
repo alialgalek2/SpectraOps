@@ -108,19 +108,39 @@ class CloudVoiceService
     public static function toSpokenText(string $responseText): string
     {
         $s = $responseText;
-        // Strip fenced code blocks
+        // Strip fenced code blocks & inline JSON blobs
         $s = (string)preg_replace('/```[\s\S]*?```/u', ' ', $s);
+        $s = (string)preg_replace('/\{[^{}]{20,}\}/u', ' ', $s);
         // Strip markdown table rows and separator lines
         $s = (string)preg_replace('/^\s*\|.*\|\s*$/m', ' ', $s);
         // Strip URLs and long hex hashes
         $s = (string)preg_replace('#https?://\S+#i', '', $s);
         $s = (string)preg_replace('/\b[0-9a-f]{24,}\b/i', '', $s);
-        // Strip markdown symbols
+        // Strip markdown headings, bullets, bold/italic, backticks
+        $s = (string)preg_replace('/^\s*[-*•]+\s+/m', '', $s);
         $s = (string)preg_replace('/[*_`#>~]+/', '', $s);
         // Strip emojis / pictographs
         $s = (string)preg_replace('/[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}]/u', '', $s);
+        // Expand technical abbreviations for natural British English speech
+        $s = (string)preg_replace('/\bSDG\b/', 'Sudanese Pounds', $s);
+        $s = (string)preg_replace('/\bUSD\b/', 'US Dollars', $s);
+        $s = (string)preg_replace('/\bOTA\b/', 'over-the-air', $s);
+        $s = (string)preg_replace('/\bAPI\b/', 'A P I', $s);
+        $s = (string)preg_replace('/\bSLA\b/', 'S L A', $s);
+        $s = (string)preg_replace('/(\d+(?:\.\d+)?)%/', '$1 percent', $s);
         // Collapse whitespace
         $s = (string)preg_replace('/\s+/u', ' ', $s);
-        return trim($s);
+        $s = trim($s);
+        // Keep spoken playback concise (~3-4 sentences max)
+        if (mb_strlen($s) > 480) {
+            $sentences = preg_split('/(?<=[.!?؟])\s+/u', $s) ?: [$s];
+            $clipped = '';
+            foreach ($sentences as $sent) {
+                if (mb_strlen($clipped . ' ' . $sent) > 480) break;
+                $clipped = trim($clipped . ' ' . $sent);
+            }
+            $s = $clipped !== '' ? $clipped : (mb_substr($s, 0, 477) . '...');
+        }
+        return $s;
     }
 }

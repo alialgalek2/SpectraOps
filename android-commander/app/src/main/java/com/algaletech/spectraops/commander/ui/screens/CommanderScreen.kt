@@ -71,7 +71,15 @@ fun CommanderScreen(
     val tts = remember {
         var inst: TextToSpeech? = null
         inst = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) inst?.language = Locale.US
+            if (status == TextToSpeech.SUCCESS) {
+                inst?.language = Locale.UK
+                inst?.setSpeechRate(1.03f)
+                inst?.setPitch(1.0f)
+                val ukVoice = inst?.voices
+                    ?.filter { it.locale.language == "en" && it.locale.country.equals("GB", ignoreCase = true) }
+                    ?.maxByOrNull { it.quality }
+                if (ukVoice != null) inst?.voice = ukVoice
+            }
         }
         inst
     }
@@ -164,7 +172,7 @@ fun CommanderScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(modifier = Modifier.size(8.dp).background(SpectraColors.Emerald, CircleShape))
-                Text("COMMANDER ONLINE", style = MaterialTheme.typography.labelSmall, color = SpectraColors.Emerald)
+                Text("FRIDAY ONLINE", style = MaterialTheme.typography.labelSmall, color = SpectraColors.Emerald)
             }
             Text(
                 if (isListening) "Listening…" else if (busy) "Executing…" else "Standby",
@@ -241,7 +249,7 @@ fun CommanderScreen(
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            if (m.isUser) "Ali (CEO)" else "Executive Commander",
+                            if (m.isUser) "Ali (GM)" else "Friday",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (m.isUser) SpectraColors.Cyan else SpectraColors.Emerald
                         )
@@ -290,7 +298,7 @@ fun CommanderScreen(
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
-                placeholder = { Text(if (isListening) "Listening (EN/AR)…" else "Command in EN or AR…") },
+                placeholder = { Text(if (isListening) "Listening (EN/AR)…" else "Ask Friday in EN or AR…") },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )

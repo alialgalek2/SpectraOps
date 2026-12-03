@@ -1,7 +1,7 @@
 {
     "app": "SpectraOps Executive Commander",
     "version": "2026.12.step4",
-    "generated_at": "2026-12-03T08:28:15+00:00",
+    "generated_at": "2026-12-03T08:33:58+00:00",
     "migrations": {
         "2026_12_phase5_executive_commander.sql": "d80b60e0473773ef623dd5dc683a6d6dea0f57d5217eea82a22331d6bdb02bc6",
         "2026_12_phase5_executive_commander_sqlite.sql": "07c376816a10e8d225d02e0d5007027069dcd8b51c8c4b24ac06bf0503ead1af",
@@ -20,20 +20,20 @@
             "bytes": 824
         },
         "src/Database.php": {
-            "sha256": "c24b9eb3a35ca1d2efb5c7fbced942767bd12689222d0ac35b1fb6d891f85efe",
-            "bytes": 39626
+            "sha256": "2e7df5633c33c3e015197e8ab88379579942bbda812fa9095712cbf2517ebd07",
+            "bytes": 42957
         },
         "src/Services/CloudWorkerService.php": {
             "sha256": "544b46cbb51075256f1f466366c621f7840c161c722297e78f4bb503ceaea5d8",
             "bytes": 20554
         },
         "src/Services/ExecutiveCommanderService.php": {
-            "sha256": "5148e7eac6d9ab3626a995e14a2541c2cc1c371e52a2bd11438084e5bd84a86a",
-            "bytes": 17944
+            "sha256": "b1bc44687d85571839314ef7d23722ea700d0494d4e33ba7f5ab1a55b33ab1e9",
+            "bytes": 18758
         },
         "src/Services/CommanderToolRegistry.php": {
-            "sha256": "5bc16f109e9f1a18d2ee5fb99b48e0454308c3caa1ec735d55fd6f28c4db062d",
-            "bytes": 47636
+            "sha256": "68d4008c4df2d4f317762840b064da7d7edd7ed9038c4ab04d85cdf30f16df42",
+            "bytes": 52906
         },
         "src/Services/MobileCommanderController.php": {
             "sha256": "754c17ff51ce011cc6489c30e3b8b7b51ac23b5f7c0a6e7f2fa2c87b1b380108",
@@ -48,8 +48,8 @@
             "bytes": 17543
         },
         "src/Services/CloudVoiceService.php": {
-            "sha256": "f5f09f1f8f16992864a06fadcfe6e424a37a033907565c93abad2fa06d7df7f3",
-            "bytes": 5018
+            "sha256": "0dfbffc69bd2cdcf842fea8983447f4f82e2b527a440789a09755cad3ea2ec37",
+            "bytes": 6164
         },
         "src/Services/CommanderFileService.php": {
             "sha256": "6123c55a170626c8d404e29f8445883257f36284d7cb0b238a64ea8bd25e3696",
@@ -60,24 +60,24 @@
             "bytes": 75828
         },
         "src/Services/AiWorkforceView.php": {
-            "sha256": "3f980f5388b281f91d36990ff6ee0ded00b5997e720ef31869af97a2dcea22ac",
-            "bytes": 96224
+            "sha256": "17f473372085ebe8feaf2468314172f389417882a00f85d5b713f00aacdce69d",
+            "bytes": 99086
         },
         "public/api/ai/router.php": {
-            "sha256": "80dd37af6faa43d81c00b82fc33e28c40db0effa2850a4082e0770a6f3208aa7",
-            "bytes": 23005
+            "sha256": "85798da2e891acbf6e3b2f4d2b1f6adfcfa8db417d0e7f034ad79192a1ca368d",
+            "bytes": 24138
         },
         "public/api/mobile/router.php": {
             "sha256": "1dc820b2f8143fe38ff3f7e8a7d815effb5690fef79e8853e012ba1e993a3c95",
             "bytes": 4319
         },
         "public/dashboard.php": {
-            "sha256": "83586c5c15e99d9443f5881b53ecc1224d5042e16aac2f569b5a13da862aa91c",
-            "bytes": 240851
+            "sha256": "2d36dde2660cf98a96cef6e2b3a5a2a19e5acafe08994a01b219a454f4115e2c",
+            "bytes": 241744
         },
         "public/assets/js/spectraops-ui.js": {
-            "sha256": "2b711dd521a6dafba9b6b6cd47c4bd592e14eb4dcf994fa4fa2870d8443a92fc",
-            "bytes": 28587
+            "sha256": "09e055bfa0129b3796a9fdb19fe8f50573334ae6734776cdc6e93d96b3dfb412",
+            "bytes": 31109
         },
         "storage/releases/SpectraOps-Commander.apk": {
             "sha256": "7d86bdc7b67ee83b57af5d71d2239cdcb2421ec858fb9a5de7751707426d37cb",

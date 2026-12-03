@@ -1106,9 +1106,9 @@ class AiWorkforceView
             <section class="panel">
               <div class="hud-bar">
                 <div class="hud-status">
-                  <span class="hud-online"><span class="dot dot-ok"></span>COMMANDER ONLINE</span>
+                  <span class="hud-online"><span class="dot dot-ok"></span>FRIDAY ONLINE</span>
                   <span class="pill pill-info mono"><?= so_e($activeBrain) ?> · 24/7 Cloud</span>
-                  <span class="pill <?= $lastRun ? 'pill-ok' : 'pill-dead' ?>">Voice Link: Mic Ready · TTS</span>
+                  <span class="pill <?= $lastRun ? 'pill-ok' : 'pill-dead' ?>">Voice: en-GB Ready</span>
                   <span class="mono cell-sub">#<?= (int)$sessionId ?> · <?= $queuedTasks ?> queued</span>
                 </div>
                 <div class="btn-row">
@@ -1133,6 +1133,10 @@ class AiWorkforceView
                   <?php endif; ?>
                   <button type="button" class="btn btn-sm" id="cmd-cloud-voice-toggle" data-cmd-cloud-voice aria-pressed="false">Cloud Voice: Off</button>
                   <button type="button" class="btn btn-sm" id="cmd-tts-toggle" data-cmd-tts aria-pressed="false">Speak Reply: Off</button>
+                  <select class="select" id="cmd-voice-select" data-cmd-voice-select aria-label="British English Voice" style="max-width:170px;">
+                    <option value="">en-GB Auto (British)</option>
+                  </select>
+                  <button type="button" class="btn btn-sm" data-cmd-voice-test>Test Voice</button>
                   <a href="dashboard.php?page=ai_mobile" class="btn btn-sm">Mobile &amp; QR Pair</a>
                   <?php if ($isAdmin): ?>
                     <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
@@ -1175,8 +1179,8 @@ class AiWorkforceView
                 <?php if (empty($messages)): ?>
                   <div class="alert alert-info">
                     <div>
-                      <strong>Executive Commander Ready</strong>
-                      <div class="cell-sub" style="margin-top:4px;">Issue a command in English or Arabic. Commander can inspect fleet telemetry, query finance/projects, recall memory, delegate to any of the 17 agents, and stage actions for confirmation.</div>
+                      <strong>Friday Ready</strong>
+                      <div class="cell-sub" style="margin-top:4px;">Ask Friday in English or Arabic. Friday governs SpectraOps fleet, licenses, finance, approvals, files, and all 18 agents.</div>
                     </div>
                   </div>
                 <?php else: ?>
@@ -1187,7 +1191,7 @@ class AiWorkforceView
                   ?>
                     <div class="cmd-msg <?= $isUser ? 'is-user' : '' ?>">
                       <div class="cmd-msg-head">
-                        <strong><?= $isUser ? 'Ali (CEO)' : 'Executive Commander' ?></strong>
+                        <strong><?= $isUser ? 'Ali (GM)' : 'Friday' ?></strong>
                         <span class="mono"><?= so_e(substr((string)($m['created_at'] ?? ''), 11, 5)) ?></span>
                       </div>
                       <?php if (!empty($tCalls)): ?>
@@ -1247,7 +1251,7 @@ class AiWorkforceView
                     <input type="hidden" name="session_id" value="<?= (int)$sessionId ?>">
                     <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
                     <label for="cmd-input" class="sr-only">Command</label>
-                    <input class="input" type="text" id="cmd-input" name="message" placeholder="Command SpectraOps in English or Arabic…" required autocomplete="off">
+                    <input class="input" type="text" id="cmd-input" name="message" placeholder="Ask Friday in English or Arabic…" required autocomplete="off">
                     <button type="button" class="btn btn-icon" id="cmd-mic-btn" data-cmd-mic title="Voice input" aria-label="Voice input"><?= so_icon('activity') ?></button>
                     <button type="submit" class="btn btn-primary">Send</button>
                   </form>
@@ -1257,25 +1261,59 @@ class AiWorkforceView
 
             <!-- Right 30%: Persistent Memory & Autonomy Guardrails -->
             <aside class="hf-side">
+              <?php
+                $coveredCats = [];
+                foreach ($memories as $cm) {
+                    if (!isset($cm['is_active']) || !empty($cm['is_active'])) {
+                        $coveredCats[(string)($cm['category'] ?? $cm['scope'] ?? 'business_profile')] = true;
+                    }
+                }
+                $corePillars = ['business_profile', 'products_pricing', 'contacts_channels', 'operations_rules'];
+                $hit = 0;
+                foreach ($corePillars as $cp) { if (!empty($coveredCats[$cp])) $hit++; }
+                $readinessPct = (int)round(($hit / count($corePillars)) * 100);
+              ?>
               <section class="panel">
-                <div class="panel-head"><h2>Active Memory Bank</h2><small><?= $memCount ?> saved</small></div>
+                <div class="panel-head">
+                  <h2>Active Memory Bank</h2>
+                  <div class="btn-row">
+                    <span class="pill <?= $readinessPct >= 75 ? 'pill-ok' : 'pill-warn' ?>"><?= $readinessPct ?>% Trained</span>
+                    <small><?= $memCount ?> rules</small>
+                  </div>
+                </div>
                 <ul class="list">
                   <?php if (empty($memories)): ?>
-                    <li><span class="dim">No persistent directives yet.</span></li>
+                    <li><span class="dim">No persistent directives yet. Teach Friday below.</span></li>
                   <?php else: ?>
-                    <?php foreach ($memories as $mem): ?>
+                    <?php foreach ($memories as $mem):
+                      $mCat = (string)($mem['category'] ?? $mem['scope'] ?? 'business_fact');
+                      $mActive = !isset($mem['is_active']) || !empty($mem['is_active']);
+                      $mCore = !empty($mem['is_core']);
+                    ?>
                       <li>
                         <div class="list-main">
-                          <strong><span class="tag"><?= so_e($mem['scope']) ?></span> <span class="mono"><?= so_e($mem['entity_key']) ?></span></strong>
+                          <strong>
+                            <span class="tag"><?= so_e($mCat) ?></span>
+                            <?php if ($mCore): ?><span class="pill pill-info">Core</span><?php endif; ?>
+                            <span class="mono"><?= so_e($mem['entity_key']) ?></span>
+                          </strong>
                           <span class="cell-sub"><?= so_e($mem['summary']) ?></span>
                         </div>
                         <?php if ($isAdmin): ?>
-                          <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
-                            <input type="hidden" name="action" value="ai_cmd_del_memory">
-                            <input type="hidden" name="memory_id" value="<?= (int)$mem['id'] ?>">
-                            <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
-                            <button type="submit" class="btn btn-sm btn-ghost" aria-label="Delete memory"><?= so_icon('x') ?></button>
-                          </form>
+                          <div class="btn-row">
+                            <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
+                              <input type="hidden" name="action" value="ai_cmd_toggle_memory">
+                              <input type="hidden" name="memory_id" value="<?= (int)$mem['id'] ?>">
+                              <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                              <button type="submit" class="btn btn-sm <?= $mActive ? 'btn-primary' : 'btn-ghost' ?>"><?= $mActive ? 'Active' : 'Paused' ?></button>
+                            </form>
+                            <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
+                              <input type="hidden" name="action" value="ai_cmd_del_memory">
+                              <input type="hidden" name="memory_id" value="<?= (int)$mem['id'] ?>">
+                              <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                              <button type="submit" class="btn btn-sm btn-ghost" aria-label="Delete memory"><?= so_icon('x') ?></button>
+                            </form>
+                          </div>
                         <?php endif; ?>
                       </li>
                     <?php endforeach; ?>
@@ -1285,16 +1323,22 @@ class AiWorkforceView
                   <div class="panel-body" style="border-top:1px solid var(--line);">
                     <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="stack" style="gap:8px;">
                       <input type="hidden" name="action" value="ai_cmd_save_memory">
+                      <input type="hidden" name="scope" value="business_fact">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
-                      <select class="select" name="scope" aria-label="Memory scope">
-                        <option value="executive_directive">executive_directive</option>
-                        <option value="client_profile">client_profile</option>
-                        <option value="deployment_note">deployment_note</option>
-                        <option value="business_fact">business_fact</option>
+                      <select class="select" name="category" aria-label="Memory category">
+                        <option value="business_profile">business_profile</option>
+                        <option value="products_pricing">products_pricing</option>
+                        <option value="operations_rules">operations_rules</option>
+                        <option value="communication_style">communication_style</option>
+                        <option value="approvals_policy">approvals_policy</option>
+                        <option value="contacts_channels">contacts_channels</option>
                       </select>
-                      <input class="input mono" type="text" name="entity_key" placeholder="key e.g. ali_preferences" required>
-                      <input class="input" type="text" name="summary" placeholder="Directive or client fact…" required>
-                      <button type="submit" class="btn btn-sm">Save Memory</button>
+                      <input class="input mono" type="text" name="entity_key" placeholder="Rule key e.g. refund_policy">
+                      <input class="input" type="text" name="summary" placeholder="Teach Friday a business rule or fact…" required>
+                      <div class="btn-row" style="justify-content:space-between;">
+                        <label class="check"><input type="checkbox" name="is_core" value="1" checked> Core Rule</label>
+                        <button type="submit" class="btn btn-sm btn-primary">Teach Friday</button>
+                      </div>
                     </form>
                   </div>
                 <?php endif; ?>

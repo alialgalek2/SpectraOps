@@ -345,14 +345,17 @@
       ttsBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
       ttsBtn.textContent = on ? 'Speak Reply: On' : 'Speak Reply: Off';
       try { localStorage.setItem('so_cmd_tts', on ? '1' : '0'); } catch (_) {}
-      if (on && window.speechSynthesis) {
+      if (on) {
         var replies = document.querySelectorAll('[data-spoken-reply]');
         var lastReply = replies.length ? replies[replies.length - 1].getAttribute('data-spoken-reply') : '';
-        if (lastReply) {
-          window.speechSynthesis.cancel();
-          window.speechSynthesis.speak(new SpeechSynthesisUtterance(lastReply));
-        }
+        if (lastReply && SO.speakBritish) SO.speakBritish(lastReply);
       }
+      return;
+    }
+    var testVoiceBtn = t.closest('[data-cmd-voice-test]');
+    if (testVoiceBtn) {
+      e.preventDefault();
+      if (SO.speakBritish) SO.speakBritish('Good day. Friday online. SpectraOps systems and cloud worker are ready.');
       return;
     }
     var micBtn = t.closest('[data-cmd-mic]');
@@ -499,8 +502,58 @@
     if (b) b.setAttribute('aria-busy', 'true');
   });
 
+  /* ---- Friday British English (en-GB) Speech Engine --------------------- */
+  var GB_PRIORITY = ['Google UK English Female', 'Microsoft Libby', 'Microsoft Sonia', 'Serena', 'Daniel', 'Kate'];
+  SO.pickBritishVoice = function () {
+    if (!window.speechSynthesis) return null;
+    var voices = window.speechSynthesis.getVoices() || [];
+    var savedName = '';
+    try { savedName = localStorage.getItem('so_cmd_voice') || ''; } catch (_) {}
+    if (savedName) {
+      var exact = voices.find(function (v) { return v.name === savedName; });
+      if (exact) return exact;
+    }
+    var gb = voices.filter(function (v) { return /^en[-_]GB/i.test(v.lang || ''); });
+    for (var i = 0; i < GB_PRIORITY.length; i++) {
+      var hit = gb.find(function (v) { return v.name.indexOf(GB_PRIORITY[i]) !== -1; });
+      if (hit) return hit;
+    }
+    return gb[0] || voices.find(function (v) { return /^en/i.test(v.lang || ''); }) || null;
+  };
+  SO.populateBritishVoices = function () {
+    var sel = document.getElementById('cmd-voice-select');
+    if (!sel || !window.speechSynthesis) return;
+    var voices = window.speechSynthesis.getVoices() || [];
+    var gb = voices.filter(function (v) { return /^en[-_]GB/i.test(v.lang || ''); });
+    var saved = '';
+    try { saved = localStorage.getItem('so_cmd_voice') || ''; } catch (_) {}
+    sel.innerHTML = '<option value="">en-GB Auto (British)</option>';
+    gb.forEach(function (v) {
+      var opt = document.createElement('option');
+      opt.value = v.name;
+      opt.textContent = v.name;
+      if (v.name === saved) opt.selected = true;
+      sel.appendChild(opt);
+    });
+  };
+  SO.speakBritish = function (text) {
+    if (!window.speechSynthesis || !text) return;
+    window.speechSynthesis.cancel();
+    var u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en-GB';
+    u.pitch = 1.0;
+    u.rate = 1.03;
+    var v = SO.pickBritishVoice();
+    if (v) u.voice = v;
+    window.speechSynthesis.speak(u);
+  };
+
   document.addEventListener('change', function (e) {
     var el = e.target;
+    if (el && el.hasAttribute('data-cmd-voice-select')) {
+      try { localStorage.setItem('so_cmd_voice', el.value || ''); } catch (_) {}
+      return;
+    }
     if (el && el.hasAttribute('data-auto-submit') && el.form) {
       el.form.submit();
     }
@@ -509,6 +562,10 @@
   document.addEventListener('DOMContentLoaded', function () {
     Array.prototype.forEach.call(document.querySelectorAll('.dialog, .drawer'), function (n) { n.setAttribute('tabindex', '-1'); });
     Array.prototype.forEach.call(document.querySelectorAll('.overlay'), function (n) { n.setAttribute('aria-hidden', 'true'); });
+    SO.populateBritishVoices();
+    if (window.speechSynthesis && typeof window.speechSynthesis.onvoiceschanged !== 'undefined') {
+      window.speechSynthesis.onvoiceschanged = SO.populateBritishVoices;
+    }
     try {
       var savedGrps = JSON.parse(localStorage.getItem('so_rail_groups') || '{}');
       Object.keys(savedGrps).forEach(function (gid) {

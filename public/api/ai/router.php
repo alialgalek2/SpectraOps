@@ -345,6 +345,26 @@ try {
         exit;
     }
 
+    if ($route === 'commander/memory/toggle' && $method === 'POST') {
+        $memId = (int)($input['memory_id'] ?? 0);
+        $nowExpr = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+        $pdo->prepare("UPDATE ai_persistent_memory SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END, updated_at = {$nowExpr} WHERE id = ?")->execute([$memId]);
+        echo json_encode(['status' => 'success', 'data' => ['memory_id' => $memId]]);
+        exit;
+    }
+
+    if ($route === 'commander/memory/update' && $method === 'POST') {
+        $reg = new \FleetHub\Services\CommanderToolRegistry($pdo);
+        echo json_encode(['status' => 'success', 'data' => $reg->updatePersistentMemory($input)], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    if ($route === 'commander/tts' && $method === 'POST') {
+        $text = CloudVoiceService::toSpokenText((string)($input['text'] ?? ''));
+        echo json_encode(['status' => 'success', 'data' => ['ok' => false, 'fallback' => 'browser_en_gb', 'spoken_text' => $text]], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
     if ($route === 'commander/policies/toggle' && $method === 'POST') {
         $res = $cmdService->togglePolicy((string)($input['tool_name'] ?? ''));
         echo json_encode(['status' => 'success', 'data' => $res]);

@@ -1361,7 +1361,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
 }
 
 // Action: AI Workforce control-plane actions
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['ai_trigger_briefing', 'ai_decide_approval', 'ai_toggle_agent', 'ai_save_agent', 'ai_save_kb', 'ai_toggle_kb', 'ai_delete_kb', 'ai_convert_to_invoice', 'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder', 'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop', 'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection', 'ai_cmd_upload_file', 'ai_mob_pair_create', 'ai_mob_revoke', 'ai_social_connect', 'ai_social_disconnect', 'ai_social_publish', 'ai_social_sync'], true)) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['ai_trigger_briefing', 'ai_decide_approval', 'ai_toggle_agent', 'ai_save_agent', 'ai_save_kb', 'ai_toggle_kb', 'ai_delete_kb', 'ai_convert_to_invoice', 'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder', 'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop', 'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_memory', 'ai_cmd_edit_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection', 'ai_cmd_upload_file', 'ai_mob_pair_create', 'ai_mob_revoke', 'ai_social_connect', 'ai_social_disconnect', 'ai_social_publish', 'ai_social_sync'], true)) {
     $aiAction = (string)$_POST['action'];
     $uRole = strtolower((string)($_SESSION['fleet_user_role'] ?? 'viewer'));
     $uid = (int)($_SESSION['fleet_user_id'] ?? 0);
@@ -1373,7 +1373,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
         'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder' => 'ai_finance',
         'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_social_connect', 'ai_social_disconnect', 'ai_social_publish', 'ai_social_sync' => 'ai_growth',
         'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop' => 'ai_delivery',
-        'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection', 'ai_cmd_upload_file' => (($_GET['page'] ?? $_POST['return_page'] ?? '') === 'overview' ? 'overview' : 'ai_commander'),
+        'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_memory', 'ai_cmd_edit_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection', 'ai_cmd_upload_file' => (($_GET['page'] ?? $_POST['return_page'] ?? '') === 'overview' ? 'overview' : 'ai_commander'),
         'ai_mob_pair_create', 'ai_mob_revoke' => 'ai_mobile',
         default => 'ai_briefing',
     };
@@ -1534,6 +1534,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
             $cmdSvc = new ExecutiveCommanderService($pdo);
             $cmdSvc->deleteMemory((int)($_POST['memory_id'] ?? 0));
             $_SESSION['flash_feedback'] = ['msg' => 'Memory entry removed.', 'type' => 'info'];
+        } elseif ($aiAction === 'ai_cmd_toggle_memory') {
+            $memId = (int)($_POST['memory_id'] ?? 0);
+            $nowExpr = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+            $pdo->prepare("UPDATE ai_persistent_memory SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END, updated_at = {$nowExpr} WHERE id = ?")->execute([$memId]);
+            $_SESSION['flash_feedback'] = ['msg' => "Memory #{$memId} toggled.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_cmd_edit_memory') {
+            $reg = new \FleetHub\Services\CommanderToolRegistry($pdo);
+            $reg->updatePersistentMemory($_POST);
+            $_SESSION['flash_feedback'] = ['msg' => 'Memory rule updated.', 'type' => 'success'];
         } elseif ($aiAction === 'ai_cmd_toggle_policy') {
             $cmdSvc = new ExecutiveCommanderService($pdo);
             $res = $cmdSvc->togglePolicy((string)($_POST['tool_name'] ?? ''));
@@ -2532,7 +2541,7 @@ try {
         $stMsg = $pdo->prepare("SELECT * FROM ai_commander_messages WHERE session_id = ? ORDER BY id ASC LIMIT 60");
         $stMsg->execute([$aiCmdSessionId]);
         $aiCmdMessages = $stMsg->fetchAll(PDO::FETCH_ASSOC);
-        $aiCmdMemories = $pdo->query("SELECT * FROM ai_persistent_memory ORDER BY importance DESC, id DESC LIMIT 30")->fetchAll(PDO::FETCH_ASSOC);
+        $aiCmdMemories = $pdo->query("SELECT * FROM ai_persistent_memory ORDER BY is_core DESC, importance DESC, id DESC LIMIT 40")->fetchAll(PDO::FETCH_ASSOC);
         $aiCmdPolicies = $pdo->query("SELECT * FROM ai_commander_policies ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
         $aiCmdPending = $_SESSION['cmd_pending_action'] ?? null;
         $aiCmdBrain = $cmdSvc->getActiveBrain();
@@ -2603,7 +2612,7 @@ if ($filterStatus !== 'all') {
 </div>
 <button type="button" class="rail-group-btn" data-sidebar-group-toggle="rail-grp-ai" aria-expanded="true">AI Workforce</button>
 <div class="rail-group-items" id="rail-grp-ai">
-<a class="rail-link" href="?page=overview#commander-hud" <?= so_current($activePage, 'ai_commander') ?> title="Commander"><span class="rail-link-main"><?= so_icon('cpu') ?><span class="rail-label">Commander</span></span></a>
+<a class="rail-link" href="?page=overview#commander-hud" <?= so_current($activePage, 'ai_commander') ?> title="Friday"><span class="rail-link-main"><?= so_icon('cpu') ?><span class="rail-label">Friday</span></span></a>
 <a class="rail-link" href="?page=ai_mobile" <?= so_current($activePage, 'ai_mobile') ?> title="Mobile App"><span class="rail-link-main"><?= so_icon('activity') ?><span class="rail-label">Mobile App</span></span></a>
 <a class="rail-link" href="?page=ai_briefing" <?= so_current($activePage, 'ai_briefing') ?> title="Briefing"><span class="rail-link-main"><?= so_icon('sparkles') ?><span class="rail-label">Briefing</span></span></a>
 <a class="rail-link" href="?page=ai_approvals" <?= so_current($activePage, 'ai_approvals') ?> title="Approvals"><span class="rail-link-main"><?= so_icon('check-circle') ?><span class="rail-label">Approvals</span></span><span class="count <?= $pendingAiApprovalsCount > 0 ? 'count-warn' : '' ?>"><?= (int)$pendingAiApprovalsCount ?></span></a>

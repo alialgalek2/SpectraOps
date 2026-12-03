@@ -62,15 +62,35 @@ class CommanderToolRegistry
                 ],
                 'required' => ['agent_slug', 'payload'],
             ]),
-            $this->fn('save_persistent_memory', 'Store or update a durable fact, client profile, deployment note, or standing executive directive in ai_persistent_memory.', [
+            $this->fn('save_persistent_memory', 'Store or update a durable business rule, client profile, deployment note, or executive directive in ai_persistent_memory.', [
                 'type' => 'object',
                 'properties' => [
                     'scope'      => ['type' => 'string', 'enum' => ['executive_directive', 'client_profile', 'deployment_note', 'business_fact']],
-                    'entity_key' => ['type' => 'string', 'description' => 'Unique entity identifier e.g. ali_preferences or client:nile_logistics'],
+                    'category'   => ['type' => 'string', 'enum' => ['business_profile', 'products_pricing', 'operations_rules', 'communication_style', 'approvals_policy', 'contacts_channels']],
+                    'entity_key' => ['type' => 'string', 'description' => 'Unique entity identifier e.g. ali_preferences or official_email'],
                     'summary'    => ['type' => 'string', 'description' => 'Concise durable memory summary'],
                     'importance' => ['type' => 'integer', 'description' => '1 (low) to 5 (critical)'],
+                    'is_core'    => ['type' => 'boolean', 'description' => 'True for core business rules always injected into Friday'],
                 ],
-                'required' => ['scope', 'entity_key', 'summary'],
+                'required' => ['entity_key', 'summary'],
+            ]),
+            $this->fn('update_persistent_memory', 'Update summary, category, core flag, or active status of an existing memory rule by memory_id or entity_key.', [
+                'type' => 'object',
+                'properties' => [
+                    'memory_id'  => ['type' => 'integer'],
+                    'entity_key' => ['type' => 'string'],
+                    'summary'    => ['type' => 'string'],
+                    'category'   => ['type' => 'string', 'enum' => ['business_profile', 'products_pricing', 'operations_rules', 'communication_style', 'approvals_policy', 'contacts_channels']],
+                    'is_core'    => ['type' => 'boolean'],
+                    'is_active'  => ['type' => 'boolean'],
+                ],
+            ]),
+            $this->fn('delete_persistent_memory', 'Delete an outdated memory rule from ai_persistent_memory by memory_id or entity_key.', [
+                'type' => 'object',
+                'properties' => [
+                    'memory_id'  => ['type' => 'integer'],
+                    'entity_key' => ['type' => 'string'],
+                ],
             ]),
             $this->fn('decide_approval_item', 'Approve or reject a pending ai_approvals item by ID.', [
                 'type' => 'object',
@@ -254,6 +274,8 @@ class CommanderToolRegistry
             'recall_memory'             => $this->recallMemory((string)($args['query'] ?? '')),
             'delegate_to_agent'         => $this->delegateToAgent($args),
             'save_persistent_memory'    => $this->savePersistentMemory($args, $sessionId),
+            'update_persistent_memory'  => $this->updatePersistentMemory($args),
+            'delete_persistent_memory'  => $this->deletePersistentMemory($args),
             'decide_approval_item'      => $this->decideApprovalItem($args, $userId),
             'trigger_ai_hotfix_scan'    => $this->triggerAiHotfixScan((int)($args['error_id'] ?? 0)),
             'stage_ota_release'         => $this->stageOtaRelease($args),
@@ -437,33 +459,108 @@ class CommanderToolRegistry
     {
         $scope = in_array(($args['scope'] ?? 'business_fact'), ['executive_directive', 'client_profile', 'deployment_note', 'business_fact'], true)
             ? (string)$args['scope'] : 'business_fact';
+        $validCats = ['business_profile', 'products_pricing', 'operations_rules', 'communication_style', 'approvals_policy', 'contacts_channels'];
+        $cat = in_array(($args['category'] ?? 'business_profile'), $validCats, true) ? (string)$args['category'] : 'business_profile';
         $key = trim((string)($args['entity_key'] ?? ''));
         $summary = trim((string)($args['summary'] ?? ''));
-        if ($key === '' || $summary === '') {
-            return ['ok' => false, 'error' => 'entity_key and summary are required.'];
+        if ($key === '') {
+            $key = $cat . '_' . substr(bin2hex(random_bytes(3)), 0, 6);
+        }
+        if ($summary === '') {
+            return ['ok' => false, 'error' => 'summary is required.'];
         }
         $imp = max(1, min(5, (int)($args['importance'] ?? 3)));
+        $isCore = !empty($args['is_core']) ? 1 : 0;
         $now = $this->nowExpr();
 
-        $ex = $this->pdo->prepare("SELECT id FROM ai_persistent_memory WHERE scope = ? AND entity_key = ? LIMIT 1");
-        $ex->execute([$scope, substr($key, 0, 160)]);
+        $ex = $this->pdo->prepare("SELECT id FROM ai_persistent_memory WHERE entity_key = ? LIMIT 1");
+        $ex->execute([substr($key, 0, 160)]);
         $existingId = (int)($ex->fetchColumn() ?: 0);
 
         if ($existingId > 0) {
-            $this->pdo->prepare("
-                UPDATE ai_persistent_memory
-                SET summary = ?, importance = ?, source_session_id = COALESCE(?, source_session_id), last_accessed_at = {$now}, updated_at = {$now}
-                WHERE id = ?
-            ")->execute([$summary, $imp, $sessionId > 0 ? $sessionId : null, $existingId]);
-            return ['ok' => true, 'memory_id' => $existingId, 'action' => 'updated', 'entity_key' => $key];
+            try {
+                $this->pdo->prepare("
+                    UPDATE ai_persistent_memory
+                    SET scope = ?, category = ?, summary = ?, importance = ?, is_core = ?, is_active = 1, source_session_id = COALESCE(?, source_session_id), last_accessed_at = {$now}, updated_at = {$now}
+                    WHERE id = ?
+                ")->execute([$scope, $cat, $summary, $imp, $isCore, $sessionId > 0 ? $sessionId : null, $existingId]);
+            } catch (\Throwable) {
+                $this->pdo->prepare("
+                    UPDATE ai_persistent_memory
+                    SET summary = ?, importance = ?, source_session_id = COALESCE(?, source_session_id), last_accessed_at = {$now}, updated_at = {$now}
+                    WHERE id = ?
+                ")->execute([$summary, $imp, $sessionId > 0 ? $sessionId : null, $existingId]);
+            }
+            return ['ok' => true, 'memory_id' => $existingId, 'action' => 'updated', 'entity_key' => $key, 'category' => $cat];
         }
 
-        $this->pdo->prepare("
-            INSERT INTO ai_persistent_memory (scope, entity_key, summary, importance, source_session_id, last_accessed_at, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, {$now}, {$now}, {$now})
-        ")->execute([$scope, substr($key, 0, 160), $summary, $imp, $sessionId > 0 ? $sessionId : null]);
+        try {
+            $this->pdo->prepare("
+                INSERT INTO ai_persistent_memory (scope, entity_key, category, summary, importance, is_core, is_active, source_session_id, last_accessed_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?, {$now}, {$now}, {$now})
+            ")->execute([$scope, substr($key, 0, 160), $cat, $summary, $imp, $isCore, $sessionId > 0 ? $sessionId : null]);
+        } catch (\Throwable) {
+            $this->pdo->prepare("
+                INSERT INTO ai_persistent_memory (scope, entity_key, summary, importance, source_session_id, last_accessed_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, {$now}, {$now}, {$now})
+            ")->execute([$scope, substr($key, 0, 160), $summary, $imp, $sessionId > 0 ? $sessionId : null]);
+        }
 
-        return ['ok' => true, 'memory_id' => (int)$this->pdo->lastInsertId(), 'action' => 'created', 'entity_key' => $key];
+        return ['ok' => true, 'memory_id' => (int)$this->pdo->lastInsertId(), 'action' => 'created', 'entity_key' => $key, 'category' => $cat];
+    }
+
+    public function updatePersistentMemory(array $args): array
+    {
+        $id = (int)($args['memory_id'] ?? 0);
+        $key = trim((string)($args['entity_key'] ?? ''));
+        if ($id <= 0 && $key !== '') {
+            $st = $this->pdo->prepare("SELECT id FROM ai_persistent_memory WHERE entity_key = ? LIMIT 1");
+            $st->execute([$key]);
+            $id = (int)($st->fetchColumn() ?: 0);
+        }
+        if ($id <= 0) {
+            return ['ok' => false, 'error' => 'Valid memory_id or entity_key is required.'];
+        }
+        $sets = [];
+        $vals = [];
+        if (isset($args['summary']) && trim((string)$args['summary']) !== '') {
+            $sets[] = 'summary = ?';
+            $vals[] = trim((string)$args['summary']);
+        }
+        if (isset($args['category'])) {
+            $sets[] = 'category = ?';
+            $vals[] = (string)$args['category'];
+        }
+        if (isset($args['is_core'])) {
+            $sets[] = 'is_core = ?';
+            $vals[] = !empty($args['is_core']) ? 1 : 0;
+        }
+        if (isset($args['is_active'])) {
+            $sets[] = 'is_active = ?';
+            $vals[] = !empty($args['is_active']) ? 1 : 0;
+        }
+        if (empty($sets)) {
+            return ['ok' => false, 'error' => 'No fields provided to update.'];
+        }
+        $sets[] = 'updated_at = ' . $this->nowExpr();
+        $vals[] = $id;
+        $this->pdo->prepare("UPDATE ai_persistent_memory SET " . implode(', ', $sets) . " WHERE id = ?")->execute($vals);
+        return ['ok' => true, 'memory_id' => $id, 'updated' => true];
+    }
+
+    public function deletePersistentMemory(array $args): array
+    {
+        $id = (int)($args['memory_id'] ?? 0);
+        $key = trim((string)($args['entity_key'] ?? ''));
+        if ($id > 0) {
+            $this->pdo->prepare("DELETE FROM ai_persistent_memory WHERE id = ?")->execute([$id]);
+            return ['ok' => true, 'deleted_id' => $id];
+        }
+        if ($key !== '') {
+            $this->pdo->prepare("DELETE FROM ai_persistent_memory WHERE entity_key = ?")->execute([$key]);
+            return ['ok' => true, 'deleted_key' => $key];
+        }
+        return ['ok' => false, 'error' => 'memory_id or entity_key is required.'];
     }
 
     private function decideApprovalItem(array $args, int $userId): array

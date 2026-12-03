@@ -64,7 +64,7 @@ fun PairScreen(store: TokenStore, api: SpectraApiClient, onPaired: () -> Unit) {
         modifier = Modifier.fillMaxSize().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("SpectraOps Commander", style = MaterialTheme.typography.headlineSmall, color = SpectraColors.Cyan)
+        Text("Friday · SpectraOps", style = MaterialTheme.typography.headlineSmall, color = SpectraColors.Cyan)
         Text("Scan the pairing QR code from SpectraOps -> Mobile App, or enter your server URL & bearer token.", color = SpectraColors.TextMuted)
 
         if (scanning) {

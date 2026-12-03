@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
                                     selected = tab == 0,
                                     onClick = { tab = 0 },
                                     icon = { Icon(Icons.Default.Terminal, contentDescription = null) },
-                                    label = { Text("Commander") }
+                                    label = { Text("Friday") }
                                 )
                                 NavigationBarItem(
                                     selected = tab == 1,

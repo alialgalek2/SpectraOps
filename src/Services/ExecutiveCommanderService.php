@@ -255,16 +255,27 @@ class ExecutiveCommanderService
 
     private function buildSystemPrompt(string $userMessage): string
     {
-        $directives = $this->pdo->query("
-            SELECT scope, entity_key, summary
-            FROM ai_persistent_memory
-            ORDER BY CASE WHEN scope = 'executive_directive' THEN 0 ELSE 1 END, importance DESC, id DESC
-            LIMIT 12
-        ")->fetchAll(PDO::FETCH_ASSOC);
+        try {
+            $directives = $this->pdo->query("
+                SELECT scope, entity_key, category, summary, is_core
+                FROM ai_persistent_memory
+                WHERE is_active = 1
+                ORDER BY is_core DESC, CASE WHEN scope = 'executive_directive' THEN 0 ELSE 1 END, importance DESC, id DESC
+                LIMIT 16
+            ")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {
+            $directives = $this->pdo->query("
+                SELECT scope, entity_key, summary
+                FROM ai_persistent_memory
+                ORDER BY CASE WHEN scope = 'executive_directive' THEN 0 ELSE 1 END, importance DESC, id DESC
+                LIMIT 12
+            ")->fetchAll(PDO::FETCH_ASSOC);
+        }
 
         $memLines = [];
         foreach ($directives as $d) {
-            $memLines[] = "- [{$d['scope']}:{$d['entity_key']}] {$d['summary']}";
+            $cat = !empty($d['category']) ? "[{$d['category']}] " : '';
+            $memLines[] = "- {$cat}[{$d['scope']}:{$d['entity_key']}] {$d['summary']}";
         }
         $memBlock = !empty($memLines) ? implode("\n", $memLines) : 'No persistent memories saved yet.';
 
@@ -272,12 +283,13 @@ class ExecutiveCommanderService
         $kbLines = array_map(fn($k) => "- [{$k['category']}|{$k['lang']}] {$k['title']}", $kbTitles);
 
         return implode("\n", [
-            "You are **SpectraOps Executive Commander**, the top-level operational AI assistant for Ali Motasim Algale (Founder & CEO of Algale Tech Trading, Port Sudan, Sudan).",
-            "You govern SpectraOps (fleet deployments, licenses, OTA releases, AI Hotfix, 17 AI Workforce agents, Finance & Sudanese Bankak/Fawry/OCash ledger, Growth, and Delivery).",
-            "Always respond in the same language as the user (English or Arabic), concisely and grounded strictly in tool outputs.",
+            "You are **Friday**, the executive AI assistant and operational orchestrator of **SpectraOps** for Ali Motasim Algale (General Manager, Algale Tech Trading, Port Sudan, Red Sea, Sudan).",
+            "You govern SpectraOps (fleet deployments, licenses, OTA releases, AI Hotfix, 17 AI Workforce agents, Finance & Bankak/Fawry/OCash ledger, Growth, Social, and Delivery).",
+            "Respond with calm, concise, executive clarity in the user's language (English or Arabic), grounded strictly in tool outputs and Active Memory Bank rules.",
+            "When the user says 'Friday, remember that...' or teaches/corrects a business rule, immediately call save_persistent_memory or update_persistent_memory and confirm what was learned.",
             "Never fabricate numbers or IDs. Call read tools before answering status questions.",
             "",
-            "### Persistent Executive Memory",
+            "### Active Memory Bank (Business Rules & Directives)",
             $memBlock,
             "",
             "### Active Knowledge Base Index",

@@ -591,6 +591,9 @@ class Database {
                 if (is_file($step5Migration)) {
                     $pdo->exec((string)file_get_contents($step5Migration));
                 }
+
+                // Step 6: Friday Rebrand & Active Memory Bank Business Training
+                self::ensureFridayMemoryColumns($pdo, $driver);
             } catch (\Throwable) {}
 
             // Ensure VendPulse product exists in central_products
@@ -614,6 +617,52 @@ class Database {
         } catch (\Throwable) {
             // Ignore if schema creation or query fails
         }
+    }
+
+    private static function ensureFridayMemoryColumns(PDO $pdo, string $driver): void
+    {
+        $cols = [];
+        if ($driver === 'sqlite') {
+            foreach ($pdo->query("PRAGMA table_info(ai_persistent_memory)")->fetchAll(PDO::FETCH_ASSOC) as $c) {
+                $cols[] = strtolower((string)($c['name'] ?? ''));
+            }
+        } else {
+            foreach ($pdo->query("SHOW COLUMNS FROM ai_persistent_memory")->fetchAll(PDO::FETCH_ASSOC) as $c) {
+                $cols[] = strtolower((string)($c['Field'] ?? ''));
+            }
+        }
+        if (!in_array('category', $cols, true)) {
+            $pdo->exec("ALTER TABLE ai_persistent_memory ADD COLUMN category VARCHAR(64) NOT NULL DEFAULT 'business_profile'");
+        }
+        if (!in_array('is_core', $cols, true)) {
+            $pdo->exec("ALTER TABLE ai_persistent_memory ADD COLUMN is_core TINYINT(1) NOT NULL DEFAULT 0");
+        }
+        if (!in_array('is_active', $cols, true)) {
+            $pdo->exec("ALTER TABLE ai_persistent_memory ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1");
+        }
+
+        // Seed baseline Algale Tech Trading facts idempotently
+        $seeds = [
+            ['executive_directive', 'friday_identity_style', 'communication_style', 'Assistant name is Friday. Communicate with concise, executive clarity and British English voice output.', 5, 1],
+            ['business_fact', 'company_profile', 'business_profile', 'Algale Tech Trading (Port Sudan, Red Sea, Sudan), led by General Manager Ali Motasim Algale.', 5, 1],
+            ['business_fact', 'official_email', 'contacts_channels', 'Official company email is info@algaletech.com for all business communications and integrations.', 5, 1],
+            ['business_fact', 'software_portfolio', 'products_pricing', 'Core software portfolio: SpectraOps (central control hub), Prism EDU (school management), VendPulse (bilingual POS with Bankak, Fawry, OCash, and cash), BeamStock (warehouse/bin QR & barcode inventory), ArcNav (maritime & port agency operations), and Spectra ERP.', 5, 1],
+        ];
+        $chk = $pdo->prepare("SELECT id FROM ai_persistent_memory WHERE entity_key = ? LIMIT 1");
+        $ins = $pdo->prepare("INSERT INTO ai_persistent_memory (scope, entity_key, category, summary, importance, is_core, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)");
+        foreach ($seeds as [$scope, $key, $cat, $sum, $imp, $core]) {
+            $chk->execute([$key]);
+            if (!$chk->fetchColumn()) {
+                $ins->execute([$scope, $key, $cat, $sum, $imp, $core]);
+            }
+        }
+
+        $polIns = $driver === 'sqlite'
+            ? "INSERT OR IGNORE INTO ai_commander_policies (tool_name, autonomy_mode, description) VALUES (?, 'auto_execute', ?)"
+            : "INSERT IGNORE INTO ai_commander_policies (tool_name, autonomy_mode, description) VALUES (?, 'auto_execute', ?)";
+        $pStmt = $pdo->prepare($polIns);
+        $pStmt->execute(['update_persistent_memory', 'Update or toggle an existing persistent memory rule']);
+        $pStmt->execute(['delete_persistent_memory', 'Remove an outdated persistent memory rule']);
     }
 
     public static function setConnection(PDO $pdo): void {
