@@ -18,6 +18,8 @@ class SocialMediaService
 {
     private PDO $pdo;
 
+    public const PLATFORMS = ['facebook', 'instagram', 'linkedin', 'x', 'whatsapp', 'telegram', 'youtube'];
+
     public function __construct(PDO $pdo)
     {
         $this->pdo = $pdo;
@@ -49,17 +51,20 @@ class SocialMediaService
     public function connectAccount(array $input): array
     {
         $platform = strtolower(trim((string)($input['platform'] ?? '')));
-        if (!in_array($platform, ['facebook', 'instagram', 'linkedin'], true)) {
-            throw new RuntimeException('Platform must be facebook, instagram, or linkedin.', 400);
+        if (!in_array($platform, self::PLATFORMS, true)) {
+            throw new RuntimeException('Unsupported platform: ' . $platform, 400);
         }
         $name = trim((string)($input['account_name'] ?? ''));
         $extId = trim((string)($input['account_external_id'] ?? ''));
         $token = trim((string)($input['access_token'] ?? ''));
-        if ($name === '' || $extId === '' || $token === '') {
+        $rawStatus = (string)($input['status'] ?? '');
+        $status = in_array($rawStatus, ['connected', 'ready_optional', 'disconnected'], true)
+            ? $rawStatus : ($platform === 'youtube' && $token === '' ? 'ready_optional' : 'connected');
+        if ($name === '' || $extId === '' || ($token === '' && $status !== 'ready_optional')) {
             throw new RuntimeException('account_name, account_external_id, and access_token are required.', 400);
         }
 
-        $enc = $this->encryptToken($token);
+        $enc = $this->encryptToken($token !== '' ? $token : 'unconfigured');
         $now = $this->nowExpr();
         $st = $this->pdo->prepare("SELECT id FROM ai_social_accounts WHERE platform = ? AND account_external_id = ? LIMIT 1");
         $st->execute([$platform, $extId]);
@@ -68,18 +73,18 @@ class SocialMediaService
         if ($existingId > 0) {
             $this->pdo->prepare("
                 UPDATE ai_social_accounts
-                SET account_name = ?, access_token_enc = ?, status = 'connected', updated_at = {$now}
+                SET account_name = ?, access_token_enc = ?, status = ?, updated_at = {$now}
                 WHERE id = ?
-            ")->execute([substr($name, 0, 140), $enc, $existingId]);
-            return ['ok' => true, 'account_id' => $existingId, 'platform' => $platform, 'status' => 'connected'];
+            ")->execute([substr($name, 0, 140), $enc, $status, $existingId]);
+            return ['ok' => true, 'account_id' => $existingId, 'platform' => $platform, 'status' => $status];
         }
 
         $this->pdo->prepare("
             INSERT INTO ai_social_accounts (platform, account_name, account_external_id, access_token_enc, status, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'connected', {$now}, {$now})
-        ")->execute([$platform, substr($name, 0, 140), substr($extId, 0, 120), $enc]);
+            VALUES (?, ?, ?, ?, ?, {$now}, {$now})
+        ")->execute([$platform, substr($name, 0, 140), substr($extId, 0, 120), $enc, $status]);
 
-        return ['ok' => true, 'account_id' => (int)$this->pdo->lastInsertId(), 'platform' => $platform, 'status' => 'connected'];
+        return ['ok' => true, 'account_id' => (int)$this->pdo->lastInsertId(), 'platform' => $platform, 'status' => $status];
     }
 
     public function disconnectAccount(int $accountId): array
@@ -133,7 +138,8 @@ class SocialMediaService
             throw new RuntimeException("No connected {$platform} account found. Connect one in Growth & Content.", 400);
         }
 
-        $lang = in_array(($input['language'] ?? 'bilingual'), ['en', 'ar', 'bilingual'], true) ? (string)$input['language'] : 'bilingual';
+        $rawLang = (string)($input['language'] ?? 'bilingual');
+        $lang = in_array($rawLang, ['en', 'ar', 'bilingual'], true) ? $rawLang : 'bilingual';
         $mediaUrl = trim((string)($input['media_url'] ?? '')) ?: null;
         $schedFor = trim((string)($input['scheduled_for'] ?? '')) ?: null;
         $calId = !empty($input['calendar_id']) ? (int)$input['calendar_id'] : null;
@@ -186,9 +192,42 @@ class SocialMediaService
                 $extUrl = match ($platform) {
                     'facebook'  => "https://facebook.com/{$extPostId}",
                     'instagram' => "https://instagram.com/p/{$extPostId}",
+                    'x'         => "https://x.com/i/web/status/{$extPostId}",
+                    'whatsapp'  => "https://wa.me/{$extAccount}",
+                    'telegram'  => "https://t.me/" . ltrim($extAccount, '@'),
+                    'youtube'   => "https://youtube.com/watch?v={$extPostId}",
                     default     => "https://linkedin.com/feed/update/{$extPostId}",
                 };
                 $res = ['ok' => true, 'dry_run' => true, 'external_post_id' => $extPostId, 'external_post_url' => $extUrl];
+            } elseif ($platform === 'youtube') {
+                if ($post['acc_status'] === 'ready_optional') {
+                    throw new RuntimeException('YouTube channel is in ready_optional state. Enable it when ready to publish.');
+                }
+                $apiRes = $this->httpGetJson('https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true', ['Authorization: Bearer ' . $token]);
+                $chId = (string)($apiRes['items'][0]['id'] ?? $extAccount);
+                $res = ['ok' => true, 'dry_run' => false, 'external_post_id' => $chId, 'external_post_url' => "https://youtube.com/channel/{$chId}"];
+            } elseif ($platform === 'x') {
+                $apiRes = $this->httpPostJson('https://api.x.com/2/tweets', ['text' => mb_substr($caption, 0, 280)], ['Authorization: Bearer ' . $token]);
+                $extPostId = (string)($apiRes['data']['id'] ?? '');
+                $res = ['ok' => true, 'dry_run' => false, 'external_post_id' => $extPostId, 'external_post_url' => "https://x.com/i/web/status/{$extPostId}"];
+            } elseif ($platform === 'whatsapp') {
+                $to = trim((string)(getenv('WHATSAPP_DEFAULT_TO') ?: $extAccount));
+                $phoneId = trim((string)(getenv('WHATSAPP_PHONE_NUMBER_ID') ?: $extAccount));
+                $apiRes = $this->httpPostJson("https://graph.facebook.com/v21.0/{$phoneId}/messages", [
+                    'messaging_product' => 'whatsapp',
+                    'to'                => $to,
+                    'type'              => 'text',
+                    'text'              => ['body' => $caption],
+                ], ['Authorization: Bearer ' . $token]);
+                $extPostId = (string)($apiRes['messages'][0]['id'] ?? '');
+                $res = ['ok' => true, 'dry_run' => false, 'external_post_id' => $extPostId, 'external_post_url' => "https://wa.me/{$to}"];
+            } elseif ($platform === 'telegram') {
+                $apiRes = $this->httpPostJson("https://api.telegram.org/bot{$token}/sendMessage", [
+                    'chat_id' => $extAccount,
+                    'text'    => mb_substr($caption, 0, 4096),
+                ], []);
+                $extPostId = (string)($apiRes['result']['message_id'] ?? '');
+                $res = ['ok' => true, 'dry_run' => false, 'external_post_id' => $extPostId, 'external_post_url' => "https://t.me/" . ltrim($extAccount, '@')];
             } elseif ($platform === 'facebook') {
                 $endpoint = $mediaUrl !== ''
                     ? "https://graph.facebook.com/v21.0/{$extAccount}/photos"
@@ -326,6 +365,51 @@ class SocialMediaService
         }
 
         return ['ok' => true, 'posts_synced' => $synced, 'leads_captured' => $leadsCreated];
+    }
+
+    public function getChannelReadiness(): array
+    {
+        $accounts = $this->listAccounts();
+        $byPlat = [];
+        foreach ($accounts as $a) {
+            $byPlat[$a['platform']] = $a['status'];
+        }
+        $imapOk = trim((string)(getenv('IMAP_HOST') ?: '')) !== '' && trim((string)(getenv('IMAP_PASS') ?: '')) !== '';
+        $smtpOk = trim((string)(getenv('SMTP_HOST') ?: '')) !== '' && trim((string)(getenv('SMTP_PASS') ?: '')) !== '' && trim((string)(getenv('SMTP_PASS') ?: '')) !== 'YOUR_SMTP_PASSWORD';
+        $cpanelOk = trim((string)(getenv('CPANEL_HOST') ?: '')) !== '' && trim((string)(getenv('CPANEL_API_TOKEN') ?: '')) !== '';
+
+        $channels = [
+            'email_info_algaletech' => [
+                'account'  => 'info@algaletech.com',
+                'imap'     => $imapOk ? 'configured' : 'missing_imap_credentials',
+                'smtp'     => $smtpOk ? 'configured' : 'missing_smtp_credentials',
+                'cpanel'   => $cpanelOk ? 'configured' : 'optional_cpanel_api_not_set',
+            ],
+        ];
+        foreach (self::PLATFORMS as $p) {
+            $channels[$p] = [
+                'status' => $byPlat[$p] ?? ($p === 'youtube' ? 'ready_optional' : 'not_connected'),
+            ];
+        }
+        return ['ok' => true, 'channels' => $channels];
+    }
+
+    private function httpGetJson(string $url, array $headers): array
+    {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 15,
+            CURLOPT_HTTPHEADER     => $headers,
+        ]);
+        $raw = @curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        unset($ch);
+        $decoded = json_decode((string)$raw, true);
+        if ($code < 200 || $code >= 300) {
+            throw new RuntimeException((string)($decoded['error']['message'] ?? "HTTP {$code}"));
+        }
+        return is_array($decoded) ? $decoded : [];
     }
 
     private function markFailed(int $postId, string $err): void

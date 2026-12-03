@@ -38,9 +38,15 @@ foreach ([
     '2026_12_step1_cloud_worker_247_sqlite.sql',
     '2026_12_step2_mobile_commander_sqlite.sql',
     '2026_12_step3_social_media_engine_sqlite.sql',
+    '2026_12_step7_email_and_all_social_sqlite.sql',
 ] as $mig) {
     $pdo->exec((string)file_get_contents(dirname(__DIR__) . '/database/migrations/' . $mig));
 }
+require_once dirname(__DIR__) . '/src/Database.php';
+// Ensure SQLite CHECK constraint upgrade runs cleanly
+$ref = new ReflectionMethod(FleetHub\Database::class, 'ensureStep7Channels');
+$ref->setAccessible(true);
+$ref->invoke(null, $pdo, 'sqlite');
 
 // 1. Policies seeded
 $pols = (int)$pdo->query("SELECT COUNT(*) FROM ai_commander_policies WHERE tool_name IN ('publish_social_post','schedule_social_campaign','sync_social_engagement')")->fetchColumn();
@@ -96,7 +102,21 @@ assertS3(($sync['posts_synced'] ?? 0) === 2 && ($sync['leads_captured'] ?? 0) ==
 $leadsCount = (int)$pdo->query("SELECT COUNT(*) FROM ai_marketing_leads WHERE lead_name = 'Port Sudan Market'")->fetchColumn();
 assertS3($leadsCount === 1, 'Social inquiry persisted in ai_marketing_leads');
 
-// 6. Render Growth UI cleanly with zero inline handlers
+// 6. X, WhatsApp, Telegram sandbox publishing + YouTube ready_optional + getChannelReadiness
+$xAcc = $soc->connectAccount(['platform' => 'x', 'account_name' => 'Algale X', 'account_external_id' => 'algaletech', 'access_token' => 'sandbox_x_tok']);
+$waAcc = $soc->connectAccount(['platform' => 'whatsapp', 'account_name' => 'Algale WhatsApp', 'account_external_id' => '249912469842', 'access_token' => 'sandbox_wa_tok']);
+$tgAcc = $soc->connectAccount(['platform' => 'telegram', 'account_name' => 'Algale Telegram', 'account_external_id' => '@algaletech', 'access_token' => 'sandbox_tg_tok']);
+$ytAcc = $soc->connectAccount(['platform' => 'youtube', 'account_name' => 'Algale YouTube', 'account_external_id' => 'UC_ALGALETECH', 'access_token' => '', 'status' => 'ready_optional']);
+
+$xPub = $reg->executeTool('publish_social_post', ['platform' => 'x', 'caption' => 'SpectraOps Friday is live.']);
+$waPub = $reg->executeTool('publish_social_post', ['platform' => 'whatsapp', 'caption' => 'VendPulse POS update ready.']);
+$tgPub = $reg->executeTool('publish_social_post', ['platform' => 'telegram', 'caption' => 'ArcNav Maritime update.']);
+$readiness = $reg->executeTool('get_channel_readiness', []);
+
+assertS3(!empty($xPub['ok']) && !empty($waPub['ok']) && !empty($tgPub['ok']), 'X, WhatsApp Business, and Telegram published cleanly in sandbox mode');
+assertS3(($ytAcc['status'] ?? '') === 'ready_optional' && ($readiness['channels']['email_info_algaletech']['account'] ?? '') === 'info@algaletech.com', 'YouTube stays ready_optional and get_channel_readiness reports info@algaletech.com');
+
+// 7. Render Growth UI cleanly with zero inline handlers
 $html = AiWorkforceView::renderGrowth([], [], ['drafted_content' => 0, 'awaiting_signoff' => 0, 'total_leads' => 1, 'handed_off_leads' => 0], true, 'csrf_tok', $soc->listAccounts(), $soc->listPosts());
 assertS3(str_contains($html, 'Outbound Social Posts Ledger') && str_contains($html, 'Connected Social Channels') && !preg_match('/\son[a-z]+\s*=/i', $html), 'renderGrowth renders social channels and posts ledger with zero inline handlers');
 

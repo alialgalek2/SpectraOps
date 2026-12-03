@@ -217,6 +217,48 @@ try {
         exit;
     }
 
+    if ($route === 'webhooks/whatsapp' && $method === 'GET') {
+        $expected = trim((string)(getenv('META_WEBHOOK_VERIFY_TOKEN') ?: ''));
+        $token = (string)($_GET['hub_verify_token'] ?? '');
+        $challenge = (string)($_GET['hub_challenge'] ?? '');
+        if ($expected !== '' && hash_equals($expected, $token)) {
+            header('Content-Type: text/plain');
+            echo $challenge;
+            exit;
+        }
+        http_response_code(403);
+        echo 'Invalid verify token';
+        exit;
+    }
+
+    if ($route === 'webhooks/whatsapp' && $method === 'POST') {
+        $res = $service->submitSocialLead([
+            'source_channel'  => 'whatsapp',
+            'lead_name'       => (string)($input['lead_name'] ?? $input['sender_name'] ?? 'WhatsApp Prospect'),
+            'external_handle' => (string)($input['from'] ?? $input['phone'] ?? ''),
+            'phone'           => (string)($input['phone'] ?? $input['from'] ?? ''),
+            'raw_message'     => (string)($input['raw_message'] ?? $input['message'] ?? json_encode($input)),
+            'language'        => (string)($input['language'] ?? 'ar'),
+        ]);
+        $res['cloud_tick'] = $runImmediateTick();
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'webhooks/email-inbound' && $method === 'POST') {
+        $requireWorkerAuth();
+        $res = $service->submitSocialLead([
+            'source_channel' => 'website_landing',
+            'lead_name'      => (string)($input['sender_name'] ?? $input['from_name'] ?? 'Email Inquiry'),
+            'email'          => (string)($input['from_email'] ?? $input['email'] ?? ''),
+            'raw_message'    => trim((string)($input['subject'] ?? '') . "\n" . (string)($input['body'] ?? $input['raw_message'] ?? '')),
+            'language'       => (string)($input['language'] ?? 'en'),
+        ]);
+        $res['cloud_tick'] = $runImmediateTick();
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
     // 2. Dashboard Control Endpoints (Session + Admin + CSRF for writes)
     if ($method !== 'GET' && empty($_SERVER['HTTP_X_CSRF_TOKEN']) && !empty($input['csrf_token'])) {
         $_SERVER['HTTP_X_CSRF_TOKEN'] = (string)$input['csrf_token'];
@@ -468,6 +510,12 @@ try {
     if ($route === 'social/sync' && $method === 'POST') {
         $soc = new SocialMediaService($pdo);
         echo json_encode(['status' => 'success', 'data' => $soc->syncEngagement()], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'social/readiness' && $method === 'GET') {
+        $soc = new SocialMediaService($pdo);
+        echo json_encode(['status' => 'success', 'data' => $soc->getChannelReadiness()], JSON_UNESCAPED_SLASHES);
         exit;
     }
 

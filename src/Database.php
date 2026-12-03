@@ -594,6 +594,9 @@ class Database {
 
                 // Step 6: Friday Rebrand & Active Memory Bank Business Training
                 self::ensureFridayMemoryColumns($pdo, $driver);
+
+                // Step 7: Expand Social Channels (X, WhatsApp, Telegram, YouTube)
+                self::ensureStep7Channels($pdo, $driver);
             } catch (\Throwable) {}
 
             // Ensure VendPulse product exists in central_products
@@ -663,6 +666,65 @@ class Database {
         $pStmt = $pdo->prepare($polIns);
         $pStmt->execute(['update_persistent_memory', 'Update or toggle an existing persistent memory rule']);
         $pStmt->execute(['delete_persistent_memory', 'Remove an outdated persistent memory rule']);
+    }
+
+    private static function ensureStep7Channels(PDO $pdo, string $driver): void
+    {
+        if ($driver === 'sqlite') {
+            $sql = (string)$pdo->query("SELECT sql FROM sqlite_master WHERE type='table' AND name='ai_social_accounts'")->fetchColumn();
+            if ($sql !== '' && !str_contains($sql, "'youtube'")) {
+                $pdo->exec("PRAGMA foreign_keys=OFF");
+                $pdo->exec("CREATE TABLE ai_social_accounts_s7 (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    platform TEXT NOT NULL CHECK(platform IN ('facebook','instagram','linkedin','x','whatsapp','telegram','youtube')),
+                    account_name TEXT NOT NULL,
+                    account_external_id TEXT NOT NULL,
+                    access_token_enc TEXT NOT NULL,
+                    token_expires_at DATETIME NULL,
+                    status TEXT NOT NULL DEFAULT 'connected' CHECK(status IN ('connected','expired','disconnected','ready_optional')),
+                    last_synced_at DATETIME NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )");
+                $pdo->exec("INSERT INTO ai_social_accounts_s7 SELECT * FROM ai_social_accounts");
+                $pdo->exec("DROP TABLE ai_social_accounts");
+                $pdo->exec("ALTER TABLE ai_social_accounts_s7 RENAME TO ai_social_accounts");
+                $pdo->exec("CREATE INDEX IF NOT EXISTS idx_social_acc_plat ON ai_social_accounts(platform, status)");
+
+                $pdo->exec("CREATE TABLE ai_social_posts_s7 (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    calendar_id INTEGER NULL,
+                    account_id INTEGER NOT NULL,
+                    platform TEXT NOT NULL CHECK(platform IN ('facebook','instagram','linkedin','x','whatsapp','telegram','youtube')),
+                    language TEXT NOT NULL DEFAULT 'bilingual' CHECK(language IN ('en','ar','bilingual')),
+                    caption TEXT NOT NULL,
+                    media_url TEXT NULL,
+                    scheduled_for DATETIME NULL,
+                    status TEXT NOT NULL DEFAULT 'awaiting_approval' CHECK(status IN ('draft','awaiting_approval','scheduled','published','failed')),
+                    external_post_id TEXT NULL,
+                    external_post_url TEXT NULL,
+                    likes_count INTEGER NOT NULL DEFAULT 0,
+                    comments_count INTEGER NOT NULL DEFAULT 0,
+                    error_message TEXT NULL,
+                    published_at DATETIME NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (account_id) REFERENCES ai_social_accounts(id) ON DELETE CASCADE
+                )");
+                $pdo->exec("INSERT INTO ai_social_posts_s7 SELECT * FROM ai_social_posts");
+                $pdo->exec("DROP TABLE ai_social_posts");
+                $pdo->exec("ALTER TABLE ai_social_posts_s7 RENAME TO ai_social_posts");
+                $pdo->exec("CREATE INDEX IF NOT EXISTS idx_social_posts_sched ON ai_social_posts(status, scheduled_for)");
+                $pdo->exec("PRAGMA foreign_keys=ON");
+            }
+            $s7Mig = dirname(__DIR__) . '/database/migrations/2026_12_step7_email_and_all_social_sqlite.sql';
+            if (is_file($s7Mig)) $pdo->exec((string)file_get_contents($s7Mig));
+        } else {
+            $colType = (string)$pdo->query("SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ai_social_accounts' AND COLUMN_NAME = 'platform'")->fetchColumn();
+            if ($colType !== '' && !str_contains($colType, "'youtube'")) {
+                $s7Mig = dirname(__DIR__) . '/database/migrations/2026_12_step7_email_and_all_social.sql';
+                if (is_file($s7Mig)) $pdo->exec((string)file_get_contents($s7Mig));
+            }
+        }
     }
 
     public static function setConnection(PDO $pdo): void {

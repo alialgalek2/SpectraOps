@@ -1,7 +1,7 @@
 {
     "app": "SpectraOps Executive Commander",
     "version": "2026.12.step4",
-    "generated_at": "2026-12-03T08:33:58+00:00",
+    "generated_at": "2026-12-03T08:38:18+00:00",
     "migrations": {
         "2026_12_phase5_executive_commander.sql": "d80b60e0473773ef623dd5dc683a6d6dea0f57d5217eea82a22331d6bdb02bc6",
         "2026_12_phase5_executive_commander_sqlite.sql": "07c376816a10e8d225d02e0d5007027069dcd8b51c8c4b24ac06bf0503ead1af",
@@ -12,7 +12,9 @@
         "2026_12_step3_social_media_engine.sql": "007707125d8f58e93bedc9bc1cff6f168e161183f524682c77542b18adbb7f35",
         "2026_12_step3_social_media_engine_sqlite.sql": "5a8c767b1cf55c2d40cf2d76a0e68349e62f6d9d18f24b3466cd9ee8a72277a5",
         "2026_12_step5_voice_and_files.sql": "f449f73383eb593804fc719e861e7cd22af2c4a0082b2c426817d964c6a73445",
-        "2026_12_step5_voice_and_files_sqlite.sql": "96ebe42201ece59b05eccd9327e90730e15ff7b82a058b0e0da59d1e4aa0f08a"
+        "2026_12_step5_voice_and_files_sqlite.sql": "96ebe42201ece59b05eccd9327e90730e15ff7b82a058b0e0da59d1e4aa0f08a",
+        "2026_12_step7_email_and_all_social.sql": "84036edaa7d995eb01bab6a32fb043770576156df2d7f95e36ef27c009b44fc7",
+        "2026_12_step7_email_and_all_social_sqlite.sql": "0534663647643f40544859981a9c42c87fc138448479842763ad296504ad0009"
     },
     "artifacts": {
         "cron_worker.php": {
@@ -20,8 +22,8 @@
             "bytes": 824
         },
         "src/Database.php": {
-            "sha256": "2e7df5633c33c3e015197e8ab88379579942bbda812fa9095712cbf2517ebd07",
-            "bytes": 42957
+            "sha256": "040753a0cfcd9bef7b1be41649c7ade3a9667149a4b1003b829f4cb50203aa9f",
+            "bytes": 47101
         },
         "src/Services/CloudWorkerService.php": {
             "sha256": "544b46cbb51075256f1f466366c621f7840c161c722297e78f4bb503ceaea5d8",
@@ -32,8 +34,8 @@
             "bytes": 18758
         },
         "src/Services/CommanderToolRegistry.php": {
-            "sha256": "68d4008c4df2d4f317762840b064da7d7edd7ed9038c4ab04d85cdf30f16df42",
-            "bytes": 52906
+            "sha256": "bb2cf3c9cd2dab5653c5d1e309731bc231421fca46a3c9b1a876eadcdfc190f3",
+            "bytes": 54306
         },
         "src/Services/MobileCommanderController.php": {
             "sha256": "754c17ff51ce011cc6489c30e3b8b7b51ac23b5f7c0a6e7f2fa2c87b1b380108",
@@ -44,8 +46,8 @@
             "bytes": 11342
         },
         "src/Services/SocialMediaService.php": {
-            "sha256": "85e58818ed0dd0ef109839c19df316fcd0eb37c574e9dd16e31325dbc09f9099",
-            "bytes": 17543
+            "sha256": "8e071eb278836b31568088957fabacd29111076dddd2ef5d959787935e031592",
+            "bytes": 22626
         },
         "src/Services/CloudVoiceService.php": {
             "sha256": "0dfbffc69bd2cdcf842fea8983447f4f82e2b527a440789a09755cad3ea2ec37",
@@ -60,12 +62,12 @@
             "bytes": 75828
         },
         "src/Services/AiWorkforceView.php": {
-            "sha256": "17f473372085ebe8feaf2468314172f389417882a00f85d5b713f00aacdce69d",
-            "bytes": 99086
+            "sha256": "1a378055727d58fc0fbe3f12efa83fa7c139e3478a5200256ac9603ac2eca4f3",
+            "bytes": 99674
         },
         "public/api/ai/router.php": {
-            "sha256": "85798da2e891acbf6e3b2f4d2b1f6adfcfa8db417d0e7f034ad79192a1ca368d",
-            "bytes": 24138
+            "sha256": "f3920ab4385c40a27f420407b149a7537ac680d87c69e1cb0f4f28f26913de2d",
+            "bytes": 26513
         },
         "public/api/mobile/router.php": {
             "sha256": "1dc820b2f8143fe38ff3f7e8a7d815effb5690fef79e8853e012ba1e993a3c95",

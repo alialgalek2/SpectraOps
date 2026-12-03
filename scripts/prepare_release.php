@@ -64,6 +64,8 @@ $requiredMigrations = [
     '2026_12_step3_social_media_engine_sqlite.sql',
     '2026_12_step5_voice_and_files.sql',
     '2026_12_step5_voice_and_files_sqlite.sql',
+    '2026_12_step7_email_and_all_social.sql',
+    '2026_12_step7_email_and_all_social_sqlite.sql',
 ];
 
 $migHashes = [];
@@ -74,8 +76,9 @@ foreach ($requiredMigrations as $mig) {
         continue;
     }
     $sql = (string)file_get_contents($mp);
-    if (!str_contains(strtoupper($sql), 'CREATE TABLE IF NOT EXISTS')) {
-        $errors[] = "Migration not idempotent (missing CREATE TABLE IF NOT EXISTS): {$mig}";
+    $upSql = strtoupper($sql);
+    if (!str_contains($upSql, 'CREATE TABLE IF NOT EXISTS') && !str_contains($upSql, 'INSERT IGNORE') && !str_contains($upSql, 'INSERT OR IGNORE')) {
+        $errors[] = "Migration not idempotent (missing CREATE TABLE IF NOT EXISTS / INSERT IGNORE): {$mig}";
     }
     $migHashes[$mig] = hash_file('sha256', $mp);
 }

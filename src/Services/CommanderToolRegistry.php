@@ -195,10 +195,10 @@ class CommanderToolRegistry
                 ],
                 'required' => ['provider', 'action'],
             ]),
-            $this->fn('publish_social_post', 'Publish a bilingual or EN/AR post immediately to a connected company social media account (facebook, instagram, linkedin).', [
+            $this->fn('publish_social_post', 'Publish a bilingual or EN/AR post immediately to a connected company social media account (facebook, instagram, linkedin, x, whatsapp, telegram, youtube).', [
                 'type' => 'object',
                 'properties' => [
-                    'platform'   => ['type' => 'string', 'enum' => ['facebook', 'instagram', 'linkedin']],
+                    'platform'   => ['type' => 'string', 'enum' => ['facebook', 'instagram', 'linkedin', 'x', 'whatsapp', 'telegram', 'youtube']],
                     'caption'    => ['type' => 'string'],
                     'media_url'  => ['type' => 'string', 'description' => 'Public HTTPS image URL (required for Instagram)'],
                     'language'   => ['type' => 'string', 'enum' => ['en', 'ar', 'bilingual']],
@@ -209,7 +209,7 @@ class CommanderToolRegistry
             $this->fn('schedule_social_campaign', 'Schedule a social media post for automated 24/7 cloud publishing at a future UTC datetime.', [
                 'type' => 'object',
                 'properties' => [
-                    'platform'      => ['type' => 'string', 'enum' => ['facebook', 'instagram', 'linkedin']],
+                    'platform'      => ['type' => 'string', 'enum' => ['facebook', 'instagram', 'linkedin', 'x', 'whatsapp', 'telegram', 'youtube']],
                     'caption'       => ['type' => 'string'],
                     'scheduled_for' => ['type' => 'string', 'description' => 'YYYY-MM-DD HH:MM:SS UTC'],
                     'media_url'     => ['type' => 'string'],
@@ -217,6 +217,7 @@ class CommanderToolRegistry
                 ],
                 'required' => ['platform', 'caption', 'scheduled_for'],
             ]),
+            $this->fn('get_channel_readiness', 'Check connection status and missing credentials for info@algaletech.com (IMAP/SMTP/cPanel) and all social channels (FB, IG, LinkedIn, X, WhatsApp, Telegram, YouTube).', ['type' => 'object', 'properties' => (object)[]]),
             $this->fn('sync_social_engagement', 'Sync post likes/comments and optionally ingest social inquiries into ai_marketing_leads.', [
                 'type' => 'object',
                 'properties' => [
@@ -290,6 +291,7 @@ class CommanderToolRegistry
             'call_external_connector'   => $this->callExternalConnector($args),
             'publish_social_post'       => (new SocialMediaService($this->pdo))->createOrPublishPost(array_merge($args, ['publish_now' => true])),
             'schedule_social_campaign'  => (new SocialMediaService($this->pdo))->createOrPublishPost(array_merge($args, ['publish_now' => false])),
+            'get_channel_readiness'     => (new SocialMediaService($this->pdo))->getChannelReadiness(),
             'sync_social_engagement'    => (new SocialMediaService($this->pdo))->syncEngagement(isset($args['account_id']) ? (int)$args['account_id'] : null),
             'list_uploaded_files'       => ['ok' => true, 'files' => (new CommanderFileService($this->pdo))->listFiles((int)($args['limit'] ?? 40), isset($args['folder']) ? (string)$args['folder'] : null)],
             'rearrange_commander_files' => (new CommanderFileService($this->pdo))->rearrangeFiles(is_array($args['file_ids'] ?? null) ? $args['file_ids'] : [], (string)($args['target_folder'] ?? 'organized'), (string)($args['rename_pattern'] ?? ''), isset($args['notes']) ? (string)$args['notes'] : null),
@@ -805,16 +807,34 @@ class CommanderToolRegistry
     {
         $limit = max(1, min(25, $limit));
         $host = trim((string)(getenv('IMAP_HOST') ?: ''));
-        $user = trim((string)(getenv('IMAP_USER') ?: 'info@algaletech.com'));
+        $user = 'info@algaletech.com';
         $pass = trim((string)(getenv('IMAP_PASS') ?: ''));
         $port = (int)(getenv('IMAP_PORT') ?: 993);
 
+        $cpHost = trim((string)(getenv('CPANEL_HOST') ?: ''));
+        $cpUser = trim((string)(getenv('CPANEL_USER') ?: ''));
+        $cpTok  = trim((string)(getenv('CPANEL_API_TOKEN') ?: ''));
+        $cpanelVerified = null;
+        if ($cpHost !== '' && $cpUser !== '' && $cpTok !== '' && function_exists('curl_init')) {
+            $ch = curl_init("https://{$cpHost}:2083/execute/Email/list_pops?regex=" . rawurlencode($user));
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT        => 8,
+                CURLOPT_HTTPHEADER     => ["Authorization: cpanel {$cpUser}:{$cpTok}"],
+            ]);
+            $cpRaw = @curl_exec($ch);
+            $cpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            unset($ch);
+            $cpanelVerified = ($cpCode >= 200 && $cpCode < 300 && str_contains((string)$cpRaw, 'info'));
+        }
+
         if ($host === '' || $pass === '' || !function_exists('imap_open')) {
             return [
-                'ok'         => false,
-                'configured' => false,
-                'account'    => $user,
-                'message'    => 'IMAP is not configured yet (set IMAP_HOST, IMAP_USER, IMAP_PASS in .env and ensure PHP imap extension is enabled).',
+                'ok'              => false,
+                'configured'      => false,
+                'account'         => $user,
+                'cpanel_verified' => $cpanelVerified,
+                'message'         => 'IMAP is not configured yet for info@algaletech.com (set IMAP_HOST, IMAP_PASS in .env).',
             ];
         }
 

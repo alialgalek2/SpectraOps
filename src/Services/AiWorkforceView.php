@@ -831,6 +831,10 @@ class AiWorkforceView
                         <option value="facebook">Facebook Page</option>
                         <option value="instagram">Instagram Business</option>
                         <option value="linkedin">LinkedIn Company</option>
+                        <option value="x">X (Twitter)</option>
+                        <option value="whatsapp">WhatsApp Business</option>
+                        <option value="telegram">Telegram Channel</option>
+                        <option value="youtube">YouTube (Optional)</option>
                       </select>
                       <select class="select" name="language" aria-label="Post Language">
                         <option value="bilingual">Bilingual (EN+AR)</option>
@@ -887,6 +891,10 @@ class AiWorkforceView
                         <option value="facebook">Facebook Page</option>
                         <option value="instagram">Instagram Business</option>
                         <option value="linkedin">LinkedIn Company</option>
+                        <option value="x">X (Twitter)</option>
+                        <option value="whatsapp">WhatsApp Business</option>
+                        <option value="telegram">Telegram Channel</option>
+                        <option value="youtube">YouTube (Optional)</option>
                       </select>
                       <input class="input" type="text" name="account_name" placeholder="Account name e.g. Algale Tech Official" required>
                       <input class="input mono" type="text" name="account_external_id" placeholder="Page / IG / Org URN ID" required>
