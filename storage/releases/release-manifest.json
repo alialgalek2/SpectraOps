@@ -1,7 +1,7 @@
 {
     "app": "SpectraOps Executive Commander",
     "version": "2026.12.step4",
-    "generated_at": "2026-12-03T07:20:25+00:00",
+    "generated_at": "2026-12-03T07:32:59+00:00",
     "migrations": {
         "2026_12_phase5_executive_commander.sql": "d80b60e0473773ef623dd5dc683a6d6dea0f57d5217eea82a22331d6bdb02bc6",
         "2026_12_phase5_executive_commander_sqlite.sql": "07c376816a10e8d225d02e0d5007027069dcd8b51c8c4b24ac06bf0503ead1af",
@@ -22,8 +22,8 @@
             "bytes": 39217
         },
         "src/Services/CloudWorkerService.php": {
-            "sha256": "e048a7d5f397bac871eaed764c38af4203ca039e94765457c9af8d202203e947",
-            "bytes": 20179
+            "sha256": "544b46cbb51075256f1f466366c621f7840c161c722297e78f4bb503ceaea5d8",
+            "bytes": 20554
         },
         "src/Services/ExecutiveCommanderService.php": {
             "sha256": "2632046e170157f184ab9715cd887eea46b025a73f0025925dde8a7ad9015c98",
