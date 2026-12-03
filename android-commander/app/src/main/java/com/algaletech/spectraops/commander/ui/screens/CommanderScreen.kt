@@ -355,14 +355,7 @@ fun CommanderScreen(
         ) {
             IconButton(
                 onClick = {
-                    docPickerLauncher.launch(arrayOf(
-                        "application/pdf",
-                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                        "text/plain",
-                        "text/markdown",
-                        "text/csv",
-                        "application/json"
-                    ))
+                    docPickerLauncher.launch(arrayOf("*/*"))
                 }
             ) {
                 Icon(Icons.Default.AttachFile, contentDescription = "Attach Document", tint = SpectraColors.Cyan)

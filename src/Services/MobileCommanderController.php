@@ -109,11 +109,11 @@ class MobileCommanderController
     {
         $path = dirname(__DIR__, 2) . '/storage/releases/SpectraOps-Commander.apk';
         if (!is_file($path)) {
-            return ['exists' => false, 'version' => 'v1.0.2', 'size_bytes' => 0, 'sha256' => null, 'path' => $path];
+            return ['exists' => false, 'version' => 'v1.0.3', 'size_bytes' => 0, 'sha256' => null, 'path' => $path];
         }
         return [
             'exists'     => true,
-            'version'    => 'v1.0.2',
+            'version'    => 'v1.0.3',
             'size_bytes' => (int)filesize($path),
             'sha256'     => hash_file('sha256', $path) ?: null,
             'path'       => $path,

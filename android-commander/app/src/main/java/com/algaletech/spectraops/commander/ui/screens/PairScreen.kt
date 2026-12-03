@@ -38,10 +38,6 @@ fun PairScreen(store: TokenStore, api: SpectraApiClient, onPaired: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
 
-    val camPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) scanning = true else status = "Camera permission required for QR scan."
-    }
-
     fun connectWith(h: String, t: String) {
         scope.launch {
             busy = true
@@ -56,6 +52,52 @@ fun PairScreen(store: TokenStore, api: SpectraApiClient, onPaired: () -> Unit) {
                 status = "Pairing failed: ${e.message}"
             } finally {
                 busy = false
+            }
+        }
+    }
+
+    val camPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) scanning = true else status = "Camera permission required for QR scan."
+    }
+    val qrFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        status = null
+        val mime = context.contentResolver.getType(uri).orEmpty()
+        if (mime.startsWith("image/") && !mime.contains("svg")) {
+            val scanner = BarcodeScanning.getClient()
+            runCatching { InputImage.fromFilePath(context, uri) }
+                .onSuccess { img ->
+                    scanner.process(img)
+                        .addOnSuccessListener { codes ->
+                            val raw = codes.firstOrNull { it.rawValue?.startsWith("spectraops://pair") == true }?.rawValue
+                                ?: codes.firstOrNull()?.rawValue
+                            val parsed = raw?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                            if (parsed != null && store.saveFromDeepLink(parsed)) {
+                                connectWith(store.hostUrl, store.bearerToken)
+                            } else {
+                                busy = false
+                                status = "No valid SpectraOps pairing QR code found in image."
+                            }
+                        }
+                        .addOnFailureListener {
+                            busy = false
+                            status = "Failed to decode QR image: ${it.message}"
+                        }
+                }
+                .onFailure {
+                    busy = false
+                    status = "Failed to open image: ${it.message}"
+                }
+        } else {
+            val txt = runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
+            val match = Regex("spectraops://pair[^\\s\"'<>]+").find(txt)?.value
+            val parsed = match?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            if (parsed != null && store.saveFromDeepLink(parsed)) {
+                connectWith(store.hostUrl, store.bearerToken)
+            } else {
+                busy = false
+                status = "No spectraops://pair link found in selected file."
             }
         }
     }
@@ -91,6 +133,13 @@ fun PairScreen(store: TokenStore, api: SpectraApiClient, onPaired: () -> Unit) {
             ) {
                 Text("Scan Pairing QR from SpectraOps")
             }
+            OutlinedButton(
+                onClick = { qrFileLauncher.launch(arrayOf("image/*", "text/plain", "application/json", "*/*")) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Upload Pairing QR Image / File from Storage")
+            }
         }
 
         HorizontalDivider(color = SpectraColors.BorderLine)
@@ -115,8 +164,16 @@ fun PairScreen(store: TokenStore, api: SpectraApiClient, onPaired: () -> Unit) {
         }
 
         Button(
-            onClick = { connectWith(host, token) },
-            enabled = !busy && host.isNotBlank() && token.isNotBlank(),
+            onClick = {
+                val trimmed = token.trim()
+                val deep = if (trimmed.startsWith("spectraops://pair")) runCatching { Uri.parse(trimmed) }.getOrNull() else null
+                if (deep != null && store.saveFromDeepLink(deep)) {
+                    connectWith(store.hostUrl, store.bearerToken)
+                } else {
+                    connectWith(host, trimmed)
+                }
+            },
+            enabled = !busy && ((host.isNotBlank() && token.isNotBlank()) || token.trim().startsWith("spectraops://pair")),
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(if (busy) "Connecting…" else "Connect Device")

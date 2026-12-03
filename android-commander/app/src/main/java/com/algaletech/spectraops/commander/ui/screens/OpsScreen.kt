@@ -1,5 +1,8 @@
 package com.algaletech.spectraops.commander.ui.screens
 
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.algaletech.spectraops.commander.data.SpectraApiClient
 import com.algaletech.spectraops.commander.ui.theme.SpectraColors
@@ -41,6 +45,7 @@ private val ALL_MODULES = listOf(
 
 @Composable
 fun OpsScreen(api: SpectraApiClient, onRunCommand: (String) -> Unit) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var activeMod by remember { mutableStateOf("fleet") }
     var data by remember { mutableStateOf<JSONObject?>(null) }
@@ -82,6 +87,29 @@ fun OpsScreen(api: SpectraApiClient, onRunCommand: (String) -> Unit) {
     }
 
     LaunchedEffect(activeMod) { load(activeMod) }
+
+    val vaultFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            loading = true
+            runCatching {
+                var name = "upload.bin"
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) name = c.getString(0) ?: name
+                }
+                val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Cannot read selected file.")
+                api.uploadDocumentAndLearn(name, mime, bytes, "Index and store in Active Memory Bank", 0)
+            }.onSuccess {
+                statusMsg = "Uploaded & learned file into Knowledge / Cloud Vault."
+                load("knowledge")
+            }.onFailure {
+                statusMsg = "Upload failed: ${it.message}"
+            }
+            loading = false
+        }
+    }
 
     if (confirmDelete != null) {
         val (ent, recId, label) = confirmDelete!!
@@ -169,6 +197,7 @@ fun OpsScreen(api: SpectraApiClient, onRunCommand: (String) -> Unit) {
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when (activeMod) {
                 "briefings" -> Button(onClick = { doAction("trigger_briefing") }) { Text("Generate Briefing") }
+                "knowledge" -> Button(onClick = { vaultFilePicker.launch(arrayOf("*/*")) }) { Text("Browse Storage & Upload") }
                 "finance" -> Button(onClick = { doAction("run_collections") }) { Text("Run Collections Sweep") }
                 "growth" -> Button(onClick = { doAction("sync_social") }) { Text("Sync Social & Leads") }
                 "errors" -> OutlinedButton(onClick = { onRunCommand("Clean up resolved error logs and summarize open errors.") }) { Text("Friday: Purge Resolved") }
