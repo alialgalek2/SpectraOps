@@ -10,19 +10,27 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -53,10 +61,12 @@ fun CommanderScreen(
     var input by remember { mutableStateOf("") }
     var sessionId by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
+    var isListening by remember { mutableStateOf(false) }
     var speakReply by remember { mutableStateOf(false) }
     var activeBrain by remember { mutableStateOf(store.activeBrain) }
     var brainMenu by remember { mutableStateOf(false) }
     val messages = remember { mutableStateListOf<UiMsg>() }
+    val lastTools = messages.lastOrNull { !it.isUser && it.tools.isNotEmpty() }?.tools ?: emptyList()
 
     val tts = remember {
         var inst: TextToSpeech? = null
@@ -120,19 +130,21 @@ fun CommanderScreen(
         }
         rec.setRecognitionListener(object : RecognitionListener {
             override fun onResults(results: Bundle?) {
+                isListening = false
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                 if (!spoken.isNullOrBlank()) sendCommand(spoken)
                 rec.destroy()
             }
-            override fun onError(error: Int) { rec.destroy() }
-            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onError(error: Int) { isListening = false; rec.destroy() }
+            override fun onReadyForSpeech(params: Bundle?) { isListening = true }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+            override fun onEndOfSpeech() { isListening = false }
             override fun onPartialResults(partialResults: Bundle?) {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
+        isListening = true
         rec.startListening(intent)
     }
 
@@ -144,6 +156,23 @@ fun CommanderScreen(
     )
 
     Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+        // Jarvis HUD Status Header
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(modifier = Modifier.size(8.dp).background(SpectraColors.Emerald, CircleShape))
+                Text("COMMANDER ONLINE", style = MaterialTheme.typography.labelSmall, color = SpectraColors.Emerald)
+            }
+            Text(
+                if (isListening) "Listening…" else if (busy) "Executing…" else "Standby",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isListening) SpectraColors.Rose else SpectraColors.Cyan
+            )
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -172,7 +201,16 @@ fun CommanderScreen(
                 selected = speakReply,
                 onClick = { speakReply = !speakReply },
                 label = { Text(if (speakReply) "TTS On" else "TTS Off") },
-                leadingIcon = { Icon(Icons.Default.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp)) }
+            )
+        }
+
+        if (lastTools.isNotEmpty()) {
+            Text(
+                "Active Tools: ${lastTools.joinToString(" · ")}",
+                style = MaterialTheme.typography.labelSmall,
+                color = SpectraColors.Emerald,
+                modifier = Modifier.padding(bottom = 4.dp)
             )
         }
 
@@ -234,6 +272,16 @@ fun CommanderScreen(
             }
         }
 
+        val pulseScale = if (isListening) {
+            val inf = rememberInfiniteTransition(label = "mic_pulse")
+            inf.animateFloat(
+                initialValue = 1.0f,
+                targetValue = 1.28f,
+                animationSpec = infiniteRepeatable(tween(550), RepeatMode.Reverse),
+                label = "mic_scale"
+            ).value
+        } else 1.0f
+
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -242,15 +290,22 @@ fun CommanderScreen(
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
-                placeholder = { Text("Command in EN or AR…") },
+                placeholder = { Text(if (isListening) "Listening (EN/AR)…" else "Command in EN or AR…") },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
-            IconButton(onClick = { startVoiceInput() }) {
-                Icon(Icons.Default.Mic, contentDescription = "Voice Command", tint = SpectraColors.Cyan)
+            IconButton(
+                onClick = { startVoiceInput() },
+                modifier = Modifier.scale(pulseScale)
+            ) {
+                Icon(
+                    Icons.Default.Mic,
+                    contentDescription = "Voice Command",
+                    tint = if (isListening) SpectraColors.Rose else SpectraColors.Cyan
+                )
             }
             FilledIconButton(onClick = { sendCommand(input) }, enabled = !busy && input.isNotBlank()) {
-                Icon(Icons.Default.Send, contentDescription = "Send")
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
             }
         }
     }

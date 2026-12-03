@@ -12,5 +12,9 @@
         "**": [
             6613
         ]
+    },
+    "files.associations": {
+        "database/migrations/*_sqlite.sql": "sqlite",
+        "database/migrations/*.sql": "mysql"
     }
 }

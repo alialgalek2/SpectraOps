@@ -19,6 +19,7 @@ fun OpsScreen(api: SpectraApiClient, onRunCommand: (String) -> Unit) {
     var caps by remember { mutableStateOf<JSONObject?>(null) }
     var loading by remember { mutableStateOf(true) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
+    var subModule by remember { mutableIntStateOf(0) } // 0=Licenses, 1=OTA & Hotfix, 2=Routines & Channels
 
     fun load() {
         scope.launch {
@@ -42,29 +43,37 @@ fun OpsScreen(api: SpectraApiClient, onRunCommand: (String) -> Unit) {
     ) {
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Ops & Fleet Command", style = MaterialTheme.typography.titleMedium, color = SpectraColors.Cyan)
+                Text("Ops & Admin Modules", style = MaterialTheme.typography.titleMedium, color = SpectraColors.Cyan)
                 TextButton(onClick = { load() }) { Text("Refresh") }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = subModule == 0, onClick = { subModule = 0 }, label = { Text("Licenses") })
+                FilterChip(selected = subModule == 1, onClick = { subModule = 1 }, label = { Text("OTA & Hotfix") })
+                FilterChip(selected = subModule == 2, onClick = { subModule = 2 }, label = { Text("Routines") })
             }
             if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             if (statusMsg != null) Text(statusMsg!!, color = SpectraColors.Rose, style = MaterialTheme.typography.bodySmall)
         }
 
         item {
-            OpsSectionCard("Fleet & Licensing") {
-                OpsActionRow("Check Client Heartbeats") { onRunCommand("Inspect fleet deployments and summarize offline or unhealthy clients.") }
-                OpsActionRow("Inspect Expiring Licenses") { onRunCommand("Check all client licenses expiring soon and open receivables.") }
-                OpsActionRow("Trigger AI Hotfix Scan") { onRunCommand("Inspect open fleet error logs and recommend AI Hotfix scans.") }
-                OpsActionRow("Stage OTA Release (Guarded)") { onRunCommand("List deployments eligible for an OTA release and stage one for my confirmation.") }
-            }
-        }
-
-        item {
-            OpsSectionCard("Routines, Security & Channels") {
-                OpsActionRow("Run Morning Command") { onRunCommand("Run the morning-command routine and summarize.") }
-                OpsActionRow("Run Full Security Patrol") { onRunCommand("Run the full-security-patrol routine across all company domains.") }
-                OpsActionRow("Check info@algaletech.com Inbox") { onRunCommand("Check corporate inbox for unread inquiries and summarize.") }
-                OpsActionRow("Sync Social & Leads") { onRunCommand("Sync social media engagement and list recent marketing leads.") }
-                OpsActionRow("List Cloud Vault Files") { onRunCommand("List uploaded files in the Commander cloud vault.") }
+            when (subModule) {
+                0 -> OpsSectionCard("Licenses & Leases") {
+                    OpsActionRow("Check Client Heartbeats") { onRunCommand("Inspect fleet deployments and summarize offline or unhealthy clients.") }
+                    OpsActionRow("Inspect Expiring Licenses") { onRunCommand("Check all client licenses expiring soon and open receivables.") }
+                    OpsActionRow("Extend / Suspend License (Guarded)") { onRunCommand("List active client licenses and ask which license ID to extend or suspend.") }
+                }
+                1 -> OpsSectionCard("OTA Releases & AI Hotfix") {
+                    OpsActionRow("Inspect Open Fleet Errors") { onRunCommand("Inspect open fleet error logs and recommend AI Hotfix scans.") }
+                    OpsActionRow("Trigger AI Hotfix Scan") { onRunCommand("Trigger an AI Hotfix diagnostic scan for the latest open fleet error.") }
+                    OpsActionRow("Stage OTA Release (Guarded)") { onRunCommand("List deployments eligible for an OTA release and stage one for my confirmation.") }
+                }
+                else -> OpsSectionCard("Routines, Security & Channels") {
+                    OpsActionRow("Run Morning Command") { onRunCommand("Run the morning-command routine and summarize.") }
+                    OpsActionRow("Run Full Security Patrol") { onRunCommand("Run the full-security-patrol routine across all company domains.") }
+                    OpsActionRow("Check info@algaletech.com Inbox") { onRunCommand("Check corporate inbox for unread inquiries and summarize.") }
+                    OpsActionRow("Sync Social & Leads") { onRunCommand("Sync social media engagement and list recent marketing leads.") }
+                    OpsActionRow("List Cloud Vault Files") { onRunCommand("List uploaded files in the Commander cloud vault.") }
+                }
             }
         }
 
