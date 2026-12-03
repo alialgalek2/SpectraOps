@@ -9,6 +9,7 @@ use RuntimeException;
 require_once __DIR__ . '/AiWorkforceService.php';
 require_once __DIR__ . '/AiDispatchService.php';
 require_once __DIR__ . '/SocialMediaService.php';
+require_once __DIR__ . '/CommanderFileService.php';
 
 /**
  * Executive Tool Registry exposing SpectraOps internal control-plane modules
@@ -202,6 +203,32 @@ class CommanderToolRegistry
                     'account_id' => ['type' => 'integer'],
                 ],
             ]),
+            $this->fn('list_uploaded_files', 'List uploaded and rearranged files in the Commander cloud vault (ai_commander_files).', [
+                'type' => 'object',
+                'properties' => [
+                    'folder' => ['type' => 'string', 'description' => 'Optional logical_folder filter'],
+                    'limit'  => ['type' => 'integer'],
+                ],
+            ]),
+            $this->fn('rearrange_commander_files', 'Reorganize, group, or rename uploaded files into structured cloud folders under storage/commander_organized/.', [
+                'type' => 'object',
+                'properties' => [
+                    'file_ids'       => ['type' => 'array', 'items' => ['type' => 'integer']],
+                    'target_folder'  => ['type' => 'string'],
+                    'rename_pattern' => ['type' => 'string', 'description' => 'Optional pattern e.g. {date}_{slug}_{id}.{ext}'],
+                    'notes'          => ['type' => 'string'],
+                ],
+                'required' => ['file_ids', 'target_folder'],
+            ]),
+            $this->fn('export_transformed_file', 'Generate and export a transformed CSV, JSON, Markdown, or TXT artifact into the Commander cloud vault.', [
+                'type' => 'object',
+                'properties' => [
+                    'filename' => ['type' => 'string'],
+                    'content'  => ['type' => 'string'],
+                    'folder'   => ['type' => 'string'],
+                ],
+                'required' => ['filename', 'content'],
+            ]),
         ];
     }
 
@@ -242,6 +269,9 @@ class CommanderToolRegistry
             'publish_social_post'       => (new SocialMediaService($this->pdo))->createOrPublishPost(array_merge($args, ['publish_now' => true])),
             'schedule_social_campaign'  => (new SocialMediaService($this->pdo))->createOrPublishPost(array_merge($args, ['publish_now' => false])),
             'sync_social_engagement'    => (new SocialMediaService($this->pdo))->syncEngagement(isset($args['account_id']) ? (int)$args['account_id'] : null),
+            'list_uploaded_files'       => ['ok' => true, 'files' => (new CommanderFileService($this->pdo))->listFiles((int)($args['limit'] ?? 40), isset($args['folder']) ? (string)$args['folder'] : null)],
+            'rearrange_commander_files' => (new CommanderFileService($this->pdo))->rearrangeFiles(is_array($args['file_ids'] ?? null) ? $args['file_ids'] : [], (string)($args['target_folder'] ?? 'organized'), (string)($args['rename_pattern'] ?? ''), isset($args['notes']) ? (string)$args['notes'] : null),
+            'export_transformed_file'   => (new CommanderFileService($this->pdo))->exportTransformedArtifact((string)($args['filename'] ?? 'export.txt'), (string)($args['content'] ?? ''), (string)($args['folder'] ?? 'exports')),
             default                     => ['ok' => false, 'error' => "Unknown tool: {$toolName}"],
         };
     }

@@ -62,6 +62,8 @@ $requiredMigrations = [
     '2026_12_step2_mobile_commander_sqlite.sql',
     '2026_12_step3_social_media_engine.sql',
     '2026_12_step3_social_media_engine_sqlite.sql',
+    '2026_12_step5_voice_and_files.sql',
+    '2026_12_step5_voice_and_files_sqlite.sql',
 ];
 
 $migHashes = [];
@@ -96,6 +98,8 @@ $artifactPaths = [
     'src/Services/MobileCommanderController.php',
     'src/Services/QrSvgEncoder.php',
     'src/Services/SocialMediaService.php',
+    'src/Services/CloudVoiceService.php',
+    'src/Services/CommanderFileService.php',
     'src/Services/AiWorkforceService.php',
     'src/Services/AiWorkforceView.php',
     'public/api/ai/router.php',

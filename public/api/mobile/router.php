@@ -70,6 +70,22 @@ try {
         exit;
     }
 
+    if ($route === 'transcribe' && $method === 'POST') {
+        $lang = isset($_POST['language']) ? (string)$_POST['language'] : null;
+        $sid = isset($_POST['session_id']) ? (int)$_POST['session_id'] : null;
+        $res = $ctrl->transcribeAudio($_FILES['audio'] ?? [], $lang, $sid);
+        echo json_encode(['status' => !empty($res['ok']) ? 'success' : 'error', 'data' => $res, 'message' => $res['error'] ?? ''], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'files/upload' && $method === 'POST') {
+        $folder = (string)($_POST['folder'] ?? 'inbox');
+        $res = $ctrl->uploadFile($_FILES['file'] ?? [], $folder);
+        http_response_code(201);
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
     http_response_code(404);
     echo json_encode(['status' => 'error', 'message' => 'Unknown Mobile Commander API route.']);
 } catch (\Throwable $e) {

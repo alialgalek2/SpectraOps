@@ -9,6 +9,7 @@ use RuntimeException;
 require_once __DIR__ . '/CommanderToolRegistry.php';
 require_once __DIR__ . '/CloudWorkerService.php';
 require_once __DIR__ . '/MobileCommanderController.php';
+require_once __DIR__ . '/CloudVoiceService.php';
 
 /**
  * Executive Commander Reasoning Engine:
@@ -150,6 +151,7 @@ class ExecutiveCommanderService
         return [
             'session_id'     => $sessionId,
             'reply'          => $finalReply,
+            'spoken_reply'   => CloudVoiceService::toSpokenText($finalReply),
             'tool_trace'     => $toolTrace,
             'pending_action' => $pendingAction,
             'tokens_used'    => $totalTokens,

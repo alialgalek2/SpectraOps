@@ -18,6 +18,8 @@ require_once dirname(__DIR__) . '/src/Services/ExecutiveCommanderService.php';
 require_once dirname(__DIR__) . '/src/Services/CloudWorkerService.php';
 require_once dirname(__DIR__) . '/src/Services/MobileCommanderController.php';
 require_once dirname(__DIR__) . '/src/Services/SocialMediaService.php';
+require_once dirname(__DIR__) . '/src/Services/CloudVoiceService.php';
+require_once dirname(__DIR__) . '/src/Services/CommanderFileService.php';
 if (file_exists(dirname(__DIR__) . '/services/GeminiHotfixAgent.php')) {
     require_once dirname(__DIR__) . '/services/GeminiHotfixAgent.php';
 } elseif (file_exists(dirname(__DIR__) . '/src/Services/GeminiHotfixAgent.php')) {
@@ -36,6 +38,8 @@ use FleetHub\Services\ExecutiveCommanderService;
 use FleetHub\Services\CloudWorkerService;
 use FleetHub\Services\MobileCommanderController;
 use FleetHub\Services\SocialMediaService;
+use FleetHub\Services\CloudVoiceService;
+use FleetHub\Services\CommanderFileService;
 use App\Services\LicenseManager;
 use App\Services\VendPulseLicenseService;
 use App\Services\GeminiHotfixAgent;
@@ -1357,7 +1361,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
 }
 
 // Action: AI Workforce control-plane actions
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['ai_trigger_briefing', 'ai_decide_approval', 'ai_toggle_agent', 'ai_save_agent', 'ai_save_kb', 'ai_toggle_kb', 'ai_delete_kb', 'ai_convert_to_invoice', 'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder', 'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop', 'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection', 'ai_mob_pair_create', 'ai_mob_revoke', 'ai_social_connect', 'ai_social_disconnect', 'ai_social_publish', 'ai_social_sync'], true)) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['ai_trigger_briefing', 'ai_decide_approval', 'ai_toggle_agent', 'ai_save_agent', 'ai_save_kb', 'ai_toggle_kb', 'ai_delete_kb', 'ai_convert_to_invoice', 'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder', 'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop', 'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection', 'ai_cmd_upload_file', 'ai_mob_pair_create', 'ai_mob_revoke', 'ai_social_connect', 'ai_social_disconnect', 'ai_social_publish', 'ai_social_sync'], true)) {
     $aiAction = (string)$_POST['action'];
     $uRole = strtolower((string)($_SESSION['fleet_user_role'] ?? 'viewer'));
     $uid = (int)($_SESSION['fleet_user_id'] ?? 0);
@@ -1369,7 +1373,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
         'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder' => 'ai_finance',
         'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_social_connect', 'ai_social_disconnect', 'ai_social_publish', 'ai_social_sync' => 'ai_growth',
         'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop' => 'ai_delivery',
-        'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection' => 'ai_commander',
+        'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection', 'ai_cmd_upload_file' => 'ai_commander',
         'ai_mob_pair_create', 'ai_mob_revoke' => 'ai_mobile',
         default => 'ai_briefing',
     };
@@ -1562,6 +1566,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
             $nowExpr = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
             $pdo->prepare("UPDATE ai_app_connections SET is_enabled = CASE WHEN is_enabled = 1 THEN 0 ELSE 1 END, updated_at = {$nowExpr} WHERE provider = ?")->execute([$prov]);
             $_SESSION['flash_feedback'] = ['msg' => "Connector '{$prov}' updated.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_cmd_upload_file') {
+            $fileSvc = new CommanderFileService($pdo);
+            $res = $fileSvc->uploadAndIndexFile($_FILES['file'] ?? [], (string)($_POST['folder'] ?? 'inbox'));
+            $_SESSION['flash_feedback'] = ['msg' => "Uploaded '{$res['original_name']}' to {$res['logical_folder']} (#{$res['file_id']}).", 'type' => 'success'];
         } elseif ($aiAction === 'ai_mob_pair_create') {
             $mob = new MobileCommanderController($pdo);
             $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
@@ -2532,6 +2540,7 @@ try {
         $aiCmdWorkflows = $pdo->query("SELECT * FROM ai_commander_workflows ORDER BY id DESC LIMIT 20")->fetchAll(PDO::FETCH_ASSOC);
         $aiCmdRoutines = $pdo->query("SELECT * FROM ai_commander_routines WHERE is_active = 1 ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
         $aiCmdConnections = $pdo->query("SELECT * FROM ai_app_connections ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        $aiCmdFiles = (new CommanderFileService($pdo))->listFiles(25);
     } elseif ($activePage === 'ai_mobile') {
         $mobCtrl = new MobileCommanderController($pdo);
         $aiMobDevices = $mobCtrl->listDevices();
@@ -3328,6 +3337,7 @@ if ($filterStatus !== 'all') {
     'workflows'     => $aiCmdWorkflows ?? [],
     'routines'      => $aiCmdRoutines ?? [],
     'connections'   => $aiCmdConnections ?? [],
+    'files'         => $aiCmdFiles ?? [],
 ]) ?>
 
 <?php elseif ($activePage === 'ai_mobile'): ?>

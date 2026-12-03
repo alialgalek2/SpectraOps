@@ -585,6 +585,12 @@ class Database {
                 if (is_file($step3Migration)) {
                     $pdo->exec((string)file_get_contents($step3Migration));
                 }
+
+                // Step 5: Bidirectional Cloud Voice & File Rearrangement
+                $step5Migration = dirname(__DIR__) . '/database/migrations/' . ($driver === 'sqlite' ? '2026_12_step5_voice_and_files_sqlite.sql' : '2026_12_step5_voice_and_files.sql');
+                if (is_file($step5Migration)) {
+                    $pdo->exec((string)file_get_contents($step5Migration));
+                }
             } catch (\Throwable) {}
 
             // Ensure VendPulse product exists in central_products

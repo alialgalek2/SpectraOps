@@ -303,6 +303,15 @@
       if (el) el.remove();
       return;
     }
+    var cloudVoiceBtn = t.closest('[data-cmd-cloud-voice]');
+    if (cloudVoiceBtn) {
+      e.preventDefault();
+      var cvOn = cloudVoiceBtn.getAttribute('aria-pressed') !== 'true';
+      cloudVoiceBtn.setAttribute('aria-pressed', cvOn ? 'true' : 'false');
+      cloudVoiceBtn.textContent = cvOn ? 'Cloud Voice: On' : 'Cloud Voice: Off';
+      try { localStorage.setItem('so_cmd_cloud_voice', cvOn ? '1' : '0'); } catch (_) {}
+      return;
+    }
     var ttsBtn = t.closest('[data-cmd-tts]');
     if (ttsBtn) {
       e.preventDefault();
@@ -310,11 +319,62 @@
       ttsBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
       ttsBtn.textContent = on ? 'Speak Reply: On' : 'Speak Reply: Off';
       try { localStorage.setItem('so_cmd_tts', on ? '1' : '0'); } catch (_) {}
+      if (on && window.speechSynthesis) {
+        var replies = document.querySelectorAll('[data-spoken-reply]');
+        var lastReply = replies.length ? replies[replies.length - 1].getAttribute('data-spoken-reply') : '';
+        if (lastReply) {
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.speak(new SpeechSynthesisUtterance(lastReply));
+        }
+      }
       return;
     }
     var micBtn = t.closest('[data-cmd-mic]');
     if (micBtn) {
       e.preventDefault();
+      var useCloudVoice = false;
+      try { useCloudVoice = localStorage.getItem('so_cmd_cloud_voice') === '1'; } catch (_) {}
+      if (useCloudVoice && navigator.mediaDevices && window.MediaRecorder) {
+        if (SO._mediaRec && SO._mediaRec.state === 'recording') {
+          SO._mediaRec.stop();
+          micBtn.classList.remove('btn-danger');
+          return;
+        }
+        navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+          var chunks = [];
+          var rec = new MediaRecorder(stream);
+          SO._mediaRec = rec;
+          micBtn.classList.add('btn-danger');
+          SO.toast('Recording… tap mic again to transcribe via Groq Whisper');
+          rec.ondataavailable = function (ev) { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+          rec.onstop = function () {
+            stream.getTracks().forEach(function (tr) { tr.stop(); });
+            var blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+            var fd = new FormData();
+            fd.append('audio', blob, 'voice.webm');
+            var stEl = document.getElementById('cmd-stream');
+            var csrf = stEl ? (stEl.getAttribute('data-csrf') || '') : '';
+            var sid = stEl ? (stEl.getAttribute('data-session-id') || '') : '';
+            if (sid) fd.append('session_id', sid);
+            fetch('api/ai/commander/transcribe', {
+              method: 'POST',
+              headers: { 'X-CSRF-Token': csrf },
+              credentials: 'same-origin',
+              body: fd
+            }).then(function (r) { return r.json(); }).then(function (res) {
+              var inp = document.getElementById('cmd-input');
+              if (res && res.status === 'success' && res.data && res.data.text && inp) {
+                inp.value = res.data.text;
+                inp.focus();
+              } else {
+                SO.toast((res && res.message) ? res.message : 'Whisper transcription failed');
+              }
+            }).catch(function () { SO.toast('Cloud voice upload failed'); });
+          };
+          rec.start();
+        }).catch(function () { SO.toast('Microphone permission denied'); });
+        return;
+      }
       var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) { SO.toast('Voice input not supported in this browser'); return; }
       var rec = new SR();

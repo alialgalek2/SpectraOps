@@ -1064,6 +1064,7 @@ class AiWorkforceView
         $workflows   = is_array($cloudMeta['workflows'] ?? null) ? $cloudMeta['workflows'] : [];
         $routines    = is_array($cloudMeta['routines'] ?? null) ? $cloudMeta['routines'] : [];
         $connections = is_array($cloudMeta['connections'] ?? null) ? $cloudMeta['connections'] : [];
+        $files       = is_array($cloudMeta['files'] ?? null) ? $cloudMeta['files'] : [];
         $brainOptions = [
             'openai/gpt-oss-120b'                         => 'Groq · GPT-OSS 120B',
             'qwen/qwen3.8-27b'                            => 'Groq · Qwen 3.8 27B',
@@ -1130,6 +1131,7 @@ class AiWorkforceView
                       <button type="submit" class="btn btn-sm btn-primary">Run Cloud Tick Now</button>
                     </form>
                   <?php endif; ?>
+                  <button type="button" class="btn btn-sm" id="cmd-cloud-voice-toggle" data-cmd-cloud-voice aria-pressed="false">Cloud Voice: Off</button>
                   <button type="button" class="btn btn-sm" id="cmd-tts-toggle" data-cmd-tts aria-pressed="false">Speak Reply: Off</button>
                   <a href="dashboard.php?page=ai_mobile" class="btn btn-sm">Mobile App &amp; QR Pair</a>
                   <?php if ($isAdmin): ?>
@@ -1171,7 +1173,7 @@ class AiWorkforceView
                           <?php endforeach; ?>
                         </div>
                       <?php endif; ?>
-                      <div class="cmd-msg-body" dir="auto"><?= so_e((string)$m['content']) ?></div>
+                      <div class="cmd-msg-body" dir="auto"<?= !$isUser ? ' data-spoken-reply="' . so_e(CloudVoiceService::toSpokenText((string)$m['content'])) . '"' : '' ?>><?= so_e((string)$m['content']) ?></div>
                     </div>
                   <?php endforeach; ?>
                 <?php endif; ?>
@@ -1266,6 +1268,44 @@ class AiWorkforceView
                       <input class="input mono" type="text" name="entity_key" placeholder="key e.g. ali_preferences" required>
                       <input class="input" type="text" name="summary" placeholder="Directive or client fact…" required>
                       <button type="submit" class="btn btn-sm">Save Memory</button>
+                    </form>
+                  </div>
+                <?php endif; ?>
+              </section>
+
+              <section class="panel">
+                <div class="panel-head"><h2>Cloud Files &amp; Rearranged Vault</h2><small><?= count($files) ?> files</small></div>
+                <ul class="list">
+                  <?php if (empty($files)): ?>
+                    <li><span class="dim">No files uploaded yet. Upload CSV, JSON, PDF, DOCX, or logs for Commander to organize.</span></li>
+                  <?php else: ?>
+                    <?php foreach ($files as $cf):
+                      $cfSt = (string)($cf['status'] ?? 'uploaded');
+                      $cfPill = $cfSt === 'rearranged' ? 'pill-ok' : 'pill-info';
+                    ?>
+                      <li>
+                        <div class="list-main">
+                          <strong><?= so_e((string)$cf['original_name']) ?> <span class="tag mono"><?= so_e((string)$cf['logical_folder']) ?></span></strong>
+                          <span class="cell-sub"><?= so_e((string)($cf['extracted_summary'] ?? '')) ?></span>
+                        </div>
+                        <div class="btn-row">
+                          <span class="pill <?= $cfPill ?>"><?= so_e(ucfirst($cfSt)) ?></span>
+                          <a href="api/ai/commander/files/download?id=<?= (int)$cf['id'] ?>" class="btn btn-sm">Download</a>
+                        </div>
+                      </li>
+                    <?php endforeach; ?>
+                  <?php endif; ?>
+                </ul>
+                <?php if ($isAdmin): ?>
+                  <div class="panel-body" style="border-top:1px solid var(--line);">
+                    <form method="post" action="dashboard.php?page=ai_commander" enctype="multipart/form-data" class="stack" style="gap:8px;">
+                      <input type="hidden" name="action" value="ai_cmd_upload_file">
+                      <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                      <input class="input" type="file" name="file" required aria-label="Choose file to upload">
+                      <div class="field-row">
+                        <input class="input mono" type="text" name="folder" value="inbox" placeholder="Folder e.g. inbox, invoices, logs">
+                        <button type="submit" class="btn btn-sm btn-primary">+ Upload File to Cloud</button>
+                      </div>
                     </form>
                   </div>
                 <?php endif; ?>

@@ -11,6 +11,8 @@ require_once dirname(__DIR__, 3) . '/src/Services/ExecutiveCommanderService.php'
 require_once dirname(__DIR__, 3) . '/src/Services/CloudWorkerService.php';
 require_once dirname(__DIR__, 3) . '/src/Services/MobileCommanderController.php';
 require_once dirname(__DIR__, 3) . '/src/Services/SocialMediaService.php';
+require_once dirname(__DIR__, 3) . '/src/Services/CloudVoiceService.php';
+require_once dirname(__DIR__, 3) . '/src/Services/CommanderFileService.php';
 
 use FleetHub\Database;
 use FleetHub\OperatorAuth;
@@ -19,6 +21,8 @@ use FleetHub\Services\ExecutiveCommanderService;
 use FleetHub\Services\CloudWorkerService;
 use FleetHub\Services\MobileCommanderController;
 use FleetHub\Services\SocialMediaService;
+use FleetHub\Services\CloudVoiceService;
+use FleetHub\Services\CommanderFileService;
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $route = trim((string)($_GET['route'] ?? ''), '/');
@@ -438,6 +442,42 @@ try {
     if ($route === 'social/sync' && $method === 'POST') {
         $soc = new SocialMediaService($pdo);
         echo json_encode(['status' => 'success', 'data' => $soc->syncEngagement()], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'commander/transcribe' && $method === 'POST') {
+        $voice = new CloudVoiceService($pdo);
+        $file = $_FILES['audio'] ?? [];
+        $tmp = (string)($file['tmp_name'] ?? '');
+        $mime = (string)($file['type'] ?? 'audio/webm');
+        $lang = isset($_POST['language']) ? (string)$_POST['language'] : null;
+        $sid = isset($_POST['session_id']) ? (int)$_POST['session_id'] : null;
+        $res = $voice->transcribeAudioFile($tmp, $mime, $lang, $sid, 'web_console');
+        echo json_encode(['status' => !empty($res['ok']) ? 'success' : 'error', 'data' => $res, 'message' => $res['error'] ?? ''], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'commander/files/upload' && $method === 'POST') {
+        $files = new CommanderFileService($pdo);
+        $folder = (string)($_POST['folder'] ?? 'inbox');
+        $res = $files->uploadAndIndexFile($_FILES['file'] ?? [], $folder);
+        http_response_code(201);
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'commander/files/download' && $method === 'GET') {
+        $files = new CommanderFileService($pdo);
+        $rec = $files->resolveDownload((int)($_GET['id'] ?? 0));
+        if (!$rec) {
+            http_response_code(404);
+            echo json_encode(['status' => 'error', 'message' => 'File not found.']);
+            exit;
+        }
+        header('Content-Type: ' . $rec['mime_type']);
+        header('Content-Disposition: attachment; filename="' . basename((string)$rec['original_name']) . '"');
+        header('Content-Length: ' . (string)filesize((string)$rec['abs_path']));
+        readfile((string)$rec['abs_path']);
         exit;
     }
 

@@ -10,6 +10,8 @@ require_once __DIR__ . '/QrSvgEncoder.php';
 require_once __DIR__ . '/ExecutiveCommanderService.php';
 require_once __DIR__ . '/CloudWorkerService.php';
 require_once __DIR__ . '/AiWorkforceService.php';
+require_once __DIR__ . '/CloudVoiceService.php';
+require_once __DIR__ . '/CommanderFileService.php';
 
 /**
  * Mobile Commander Controller:
@@ -173,9 +175,22 @@ class MobileCommanderController
         $cmd = new ExecutiveCommanderService($this->pdo, $this->llmTransport);
         $sid = (int)($input['session_id'] ?? 0) ?: $cmd->getOrCreateActiveSession('web_console');
         $res = $cmd->chat($sid, (string)($input['message'] ?? ''), 1);
-        $speech = trim((string)preg_replace('/[*_`#>]+/', '', (string)($res['reply'] ?? '')));
-        $res['speech_text'] = $speech;
+        $res['speech_text'] = (string)($res['spoken_reply'] ?? CloudVoiceService::toSpokenText((string)($res['reply'] ?? '')));
         return $res;
+    }
+
+    public function transcribeAudio(array $file, ?string $language = null, ?int $sessionId = null): array
+    {
+        $voice = new CloudVoiceService($this->pdo);
+        $tmp = (string)($file['tmp_name'] ?? '');
+        $mime = (string)($file['type'] ?? 'audio/webm');
+        return $voice->transcribeAudioFile($tmp, $mime, $language, $sessionId, 'android_app');
+    }
+
+    public function uploadFile(array $file, string $folder = 'inbox'): array
+    {
+        $files = new CommanderFileService($this->pdo);
+        return $files->uploadAndIndexFile($file, $folder);
     }
 
     public function confirm(array $input): array
