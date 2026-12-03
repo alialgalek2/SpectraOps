@@ -85,6 +85,8 @@ class SpectraApiClient(private val store: TokenStore) {
 
     suspend fun getPulse(): JSONObject = request("GET", "pulse")
 
+    suspend fun getCapabilities(): JSONObject = request("GET", "capabilities")
+
     suspend fun chat(message: String, sessionId: Int = 0): ChatReply {
         val data = request("POST", "chat", JSONObject().apply {
             put("message", message)

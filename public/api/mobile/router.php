@@ -34,6 +34,11 @@ try {
         exit;
     }
 
+    if ($route === 'capabilities' && $method === 'GET') {
+        echo json_encode(['status' => 'success', 'data' => $ctrl->getCapabilities()], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
     if ($route === 'chat' && $method === 'POST') {
         echo json_encode(['status' => 'success', 'data' => $ctrl->chat($input)], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         exit;

@@ -193,6 +193,37 @@ class MobileCommanderController
         return $files->uploadAndIndexFile($file, $folder);
     }
 
+    public function getCapabilities(): array
+    {
+        $reg = new CommanderToolRegistry($this->pdo);
+        $cmd = new ExecutiveCommanderService($this->pdo, $this->llmTransport);
+        $tools = array_map(fn($t) => [
+            'name'        => $t['function']['name'] ?? '',
+            'description' => $t['function']['description'] ?? '',
+        ], $reg->getToolDefinitions());
+
+        $routines = [];
+        $workflows = [];
+        $deployments = [];
+        $social = [];
+        try {
+            $routines = $this->pdo->query("SELECT slug, title, trigger_phrases FROM ai_commander_routines WHERE is_active = 1 ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $workflows = $this->pdo->query("SELECT id, name, schedule_type, run_time_cat, is_active FROM ai_commander_workflows WHERE is_active = 1 ORDER BY id DESC LIMIT 20")->fetchAll(PDO::FETCH_ASSOC);
+            $social = $this->pdo->query("SELECT id, platform, account_name, status FROM ai_social_accounts WHERE status = 'connected' ORDER BY id DESC")->fetchAll(PDO::FETCH_ASSOC);
+            $deployments = $this->pdo->query("SELECT id, client_name, domain, current_version, status, last_heartbeat_at FROM central_deployments ORDER BY id DESC LIMIT 15")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {}
+
+        return [
+            'ok'              => true,
+            'active_brain'    => $cmd->getActiveBrain(),
+            'tools'           => $tools,
+            'routines'        => $routines,
+            'workflows'       => $workflows,
+            'deployments'     => $deployments,
+            'social_channels' => $social,
+        ];
+    }
+
     public function confirm(array $input): array
     {
         $cmd = new ExecutiveCommanderService($this->pdo, $this->llmTransport);

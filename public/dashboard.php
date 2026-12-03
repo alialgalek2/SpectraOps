@@ -2574,6 +2574,7 @@ if ($filterStatus !== 'all') {
 <title><?= so_e(ucfirst($activePage)) ?> · SpectraOps</title>
 <link rel="icon" type="image/svg+xml" href="assets/img/spectraops-icon.svg">
 <link rel="stylesheet" href="assets/css/spectraops.css?v=<?= (int)@filemtime(__DIR__ . '/assets/css/spectraops.css') ?>">
+<meta name="csrf-token" content="<?= so_e((string)($_SESSION['csrf_token'] ?? '')) ?>">
 </head>
 <body>
 <?php so_icon_sprite(); ?>

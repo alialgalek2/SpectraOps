@@ -217,12 +217,17 @@ try {
         exit;
     }
 
-    // 2. Dashboard Control Endpoints (Session + Admin + CSRF)
+    // 2. Dashboard Control Endpoints (Session + Admin + CSRF for writes)
     if ($method !== 'GET' && empty($_SERVER['HTTP_X_CSRF_TOKEN']) && !empty($input['csrf_token'])) {
         $_SERVER['HTTP_X_CSRF_TOKEN'] = (string)$input['csrf_token'];
     }
-    OperatorAuth::requireOperatorApi(true);
+    OperatorAuth::requireOperatorApi($method !== 'GET');
     $userId = (int)($_SESSION['fleet_user_id'] ?? 0);
+
+    if ($route === 'csrf-token' && $method === 'GET') {
+        echo json_encode(['status' => 'success', 'data' => ['csrf_token' => (string)($_SESSION['csrf_token'] ?? '')]]);
+        exit;
+    }
 
     if (preg_match('#^approvals/(\d+)/decide$#', $route, $m) && $method === 'POST') {
         $decision = (string)($input['decision'] ?? '');
@@ -416,6 +421,7 @@ try {
         }
         header('Content-Type: application/vnd.android.package-archive');
         header('Content-Disposition: attachment; filename="SpectraOps-Commander.apk"');
+        header('X-Content-Type-Options: nosniff');
         header('Content-Length: ' . (string)$apk['size_bytes']);
         readfile((string)$apk['path']);
         exit;

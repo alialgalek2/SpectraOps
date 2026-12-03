@@ -1,7 +1,7 @@
 {
     "app": "SpectraOps Executive Commander",
     "version": "2026.12.step4",
-    "generated_at": "2026-12-03T07:41:19+00:00",
+    "generated_at": "2026-12-03T07:48:55+00:00",
     "migrations": {
         "2026_12_phase5_executive_commander.sql": "d80b60e0473773ef623dd5dc683a6d6dea0f57d5217eea82a22331d6bdb02bc6",
         "2026_12_phase5_executive_commander_sqlite.sql": "07c376816a10e8d225d02e0d5007027069dcd8b51c8c4b24ac06bf0503ead1af",
@@ -36,8 +36,8 @@
             "bytes": 47636
         },
         "src/Services/MobileCommanderController.php": {
-            "sha256": "40bd512073674b0c037b48a63585d3d3ec8474eeec7906121939d8e5835b0746",
-            "bytes": 11136
+            "sha256": "754c17ff51ce011cc6489c30e3b8b7b51ac23b5f7c0a6e7f2fa2c87b1b380108",
+            "bytes": 12783
         },
         "src/Services/QrSvgEncoder.php": {
             "sha256": "238e281586b083f64a2752c3e88df13e060bc40d38baa7909a3b50e18e5b5352",
@@ -60,24 +60,24 @@
             "bytes": 75828
         },
         "src/Services/AiWorkforceView.php": {
-            "sha256": "d0fcde4b48cbe90a30337b501fb2c09a3d0c9234f3968b8723004a4c323d95af",
-            "bytes": 94608
+            "sha256": "745899807100517723a1a57b9b65ed70a3e70d964262544651eb4ae7cab498e7",
+            "bytes": 95844
         },
         "public/api/ai/router.php": {
-            "sha256": "64e23a25b5c05a987da0d1508c043406e9b131e2cb8e8337a3183b91d8b0ddfd",
-            "bytes": 22727
+            "sha256": "80dd37af6faa43d81c00b82fc33e28c40db0effa2850a4082e0770a6f3208aa7",
+            "bytes": 23005
         },
         "public/api/mobile/router.php": {
-            "sha256": "99c9e7f318da11e9f34858f608050ccb6b1554df15088de0274127fc9299c2bb",
-            "bytes": 4104
+            "sha256": "1dc820b2f8143fe38ff3f7e8a7d815effb5690fef79e8853e012ba1e993a3c95",
+            "bytes": 4319
         },
         "public/dashboard.php": {
-            "sha256": "d30774934dde0c206ae002ab117e921db317623db461f2d4fa506aaeb4029f96",
-            "bytes": 239233
+            "sha256": "d6edbea841d2739e7fc74368e80c1b4cd7d993d8ae9cb9329311ad9329851c8e",
+            "bytes": 239322
         },
         "public/assets/js/spectraops-ui.js": {
-            "sha256": "d464927a2fc496a793a43ea04a9fc12227166569c330155cc7c47c1487895e0d",
-            "bytes": 26358
+            "sha256": "4844b4828fc81dfb57c8dd8f1ea20f488bb717c035127e03e8c794f37b6d4cc0",
+            "bytes": 27366
         }
     }
 }

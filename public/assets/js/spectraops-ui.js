@@ -90,6 +90,32 @@
     return '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="' + SO.esc(label || 'Trend') + '"><path d="M' + pts.join(' L') + '"/></svg>';
   };
 
+  SO.getCsrfToken = function () {
+    var m = document.querySelector('meta[name="csrf-token"]');
+    return (m && m.content) ? m.content : (window.SPECTRAOPS_CSRF || '');
+  };
+  SO.fetchWithCsrf = function (url, opts) {
+    opts = opts || {};
+    var headers = Object.assign({}, opts.headers || {}, { 'X-CSRF-Token': SO.getCsrfToken() });
+    return fetch(url, Object.assign({}, opts, { headers: headers, credentials: 'same-origin' })).then(function (r) {
+      if (r.status === 403 || r.status === 419) {
+        return fetch('api/ai/csrf-token', { credentials: 'same-origin' })
+          .then(function (cr) { return cr.ok ? cr.json() : null; })
+          .then(function (cj) {
+            var tok = cj && cj.data && cj.data.csrf_token ? cj.data.csrf_token : '';
+            if (tok) {
+              var m = document.querySelector('meta[name="csrf-token"]');
+              if (m) m.content = tok;
+              headers['X-CSRF-Token'] = tok;
+              return fetch(url, Object.assign({}, opts, { headers: headers, credentials: 'same-origin' }));
+            }
+            return r;
+          });
+      }
+      return r;
+    });
+  };
+
   /* ---- toast ------------------------------------------------------------ */
   var toastTimer;
   SO.toast = function (msg) {
@@ -353,13 +379,10 @@
             var fd = new FormData();
             fd.append('audio', blob, 'voice.webm');
             var stEl = document.getElementById('cmd-stream');
-            var csrf = stEl ? (stEl.getAttribute('data-csrf') || '') : '';
             var sid = stEl ? (stEl.getAttribute('data-session-id') || '') : '';
             if (sid) fd.append('session_id', sid);
-            fetch('api/ai/commander/transcribe', {
+            SO.fetchWithCsrf('api/ai/commander/transcribe', {
               method: 'POST',
-              headers: { 'X-CSRF-Token': csrf },
-              credentials: 'same-origin',
               body: fd
             }).then(function (r) { return r.json(); }).then(function (res) {
               var inp = document.getElementById('cmd-input');

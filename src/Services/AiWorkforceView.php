@@ -1100,16 +1100,12 @@ class AiWorkforceView
           <div class="cmd-grid">
             <!-- Left 70%: Executive Command Console -->
             <section class="panel">
-              <div class="panel-head">
-                <div>
-                  <h2>Executive Command Console <small class="mono" style="margin-left:6px;">#<?= (int)$sessionId ?></small></h2>
-                  <div class="cell-sub" style="margin-top:2px;">
-                    <span class="pill <?= $lastRun ? 'pill-ok' : 'pill-dead' ?>"><?= $lastRun ? '24/7 Cloud Worker Active' : 'Cloud Worker Ready' ?></span>
-                    <span class="mono" style="margin-left:6px;"><?= $queuedTasks ?> queued</span>
-                    <?php if ($lastRun): ?>
-                      <span class="mono" style="margin-left:6px;">· last: <?= so_e((string)($lastRun['run_source'] ?? '')) ?> (<?= (int)($lastRun['tasks_completed'] ?? 0) ?> ok)</span>
-                    <?php endif; ?>
-                  </div>
+              <div class="hud-bar">
+                <div class="hud-status">
+                  <span class="hud-online"><span class="dot dot-ok"></span>COMMANDER ONLINE</span>
+                  <span class="pill pill-info mono"><?= so_e($activeBrain) ?> · 24/7 Cloud</span>
+                  <span class="pill <?= $lastRun ? 'pill-ok' : 'pill-dead' ?>">Voice Link: Mic Ready · TTS</span>
+                  <span class="mono cell-sub">#<?= (int)$sessionId ?> · <?= $queuedTasks ?> queued</span>
                 </div>
                 <div class="btn-row">
                   <?php if ($isAdmin): ?>
@@ -1133,13 +1129,40 @@ class AiWorkforceView
                   <?php endif; ?>
                   <button type="button" class="btn btn-sm" id="cmd-cloud-voice-toggle" data-cmd-cloud-voice aria-pressed="false">Cloud Voice: Off</button>
                   <button type="button" class="btn btn-sm" id="cmd-tts-toggle" data-cmd-tts aria-pressed="false">Speak Reply: Off</button>
-                  <a href="dashboard.php?page=ai_mobile" class="btn btn-sm">Mobile App &amp; QR Pair</a>
+                  <a href="dashboard.php?page=ai_mobile" class="btn btn-sm">Mobile &amp; QR Pair</a>
                   <?php if ($isAdmin): ?>
                     <form method="post" action="dashboard.php?page=ai_commander" class="inline">
                       <input type="hidden" name="action" value="ai_cmd_new_session">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
                       <button type="submit" class="btn btn-sm">New Thread</button>
                     </form>
+                  <?php endif; ?>
+                </div>
+              </div>
+              <?php
+                $recentTools = [];
+                foreach (array_reverse($messages) as $rm) {
+                    if (!empty($rm['tool_calls_json'])) {
+                        $arr = json_decode((string)$rm['tool_calls_json'], true) ?: [];
+                        foreach ($arr as $tc) {
+                            if (!empty($tc['tool'])) $recentTools[] = (string)$tc['tool'];
+                        }
+                    }
+                    if (count($recentTools) >= 5) break;
+                }
+                $hudState = $pendingAction ? 'Awaiting Confirmation' : ($queuedTasks > 0 ? 'Worker Executing' : 'Standby');
+              ?>
+              <div class="hud-telemetry">
+                <span>State: <strong class="<?= $pendingAction ? 'is-warn' : 'is-ok' ?>"><?= so_e($hudState) ?></strong> · Tools Turn Thinking Into Doing</span>
+                <div class="hud-telemetry-tools">
+                  <?php if (empty($recentTools)): ?>
+                    <span class="tag mono">get_executive_pulse</span>
+                    <span class="tag mono">inspect_fleet_deployments</span>
+                    <span class="tag mono">run_security_audit</span>
+                  <?php else: ?>
+                    <?php foreach (array_slice(array_unique($recentTools), 0, 5) as $rtName): ?>
+                      <span class="pill pill-ok mono">✓ <?= so_e($rtName) ?></span>
+                    <?php endforeach; ?>
                   <?php endif; ?>
                 </div>
               </div>

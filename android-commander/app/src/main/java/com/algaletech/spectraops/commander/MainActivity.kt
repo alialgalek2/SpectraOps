@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Terminal
@@ -17,6 +18,7 @@ import com.algaletech.spectraops.commander.data.SpectraApiClient
 import com.algaletech.spectraops.commander.data.TokenStore
 import com.algaletech.spectraops.commander.ui.screens.ApprovalsScreen
 import com.algaletech.spectraops.commander.ui.screens.CommanderScreen
+import com.algaletech.spectraops.commander.ui.screens.OpsScreen
 import com.algaletech.spectraops.commander.ui.screens.PairScreen
 import com.algaletech.spectraops.commander.ui.screens.PulseScreen
 import com.algaletech.spectraops.commander.ui.theme.SpectraOpsTheme
@@ -36,6 +38,7 @@ class MainActivity : ComponentActivity() {
                 val api = remember { SpectraApiClient(store) }
                 var paired by remember { mutableStateOf(store.isPaired()) }
                 var tab by remember { mutableIntStateOf(0) }
+                var pendingOpsPrompt by remember { mutableStateOf<String?>(null) }
 
                 if (!paired) {
                     Surface {
@@ -57,12 +60,18 @@ class MainActivity : ComponentActivity() {
                                 NavigationBarItem(
                                     selected = tab == 1,
                                     onClick = { tab = 1 },
-                                    icon = { Icon(Icons.Default.CheckCircle, contentDescription = null) },
-                                    label = { Text("Approvals") }
+                                    icon = { Icon(Icons.Default.Build, contentDescription = null) },
+                                    label = { Text("Ops") }
                                 )
                                 NavigationBarItem(
                                     selected = tab == 2,
                                     onClick = { tab = 2 },
+                                    icon = { Icon(Icons.Default.CheckCircle, contentDescription = null) },
+                                    label = { Text("Approvals") }
+                                )
+                                NavigationBarItem(
+                                    selected = tab == 3,
+                                    onClick = { tab = 3 },
                                     icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
                                     label = { Text("Pulse") }
                                 )
@@ -71,8 +80,9 @@ class MainActivity : ComponentActivity() {
                     ) { pad ->
                         Box(modifier = Modifier.padding(pad)) {
                             when (tab) {
-                                0 -> CommanderScreen(store, api)
-                                1 -> ApprovalsScreen(api)
+                                0 -> CommanderScreen(store, api, initialPrompt = pendingOpsPrompt, onPromptConsumed = { pendingOpsPrompt = null })
+                                1 -> OpsScreen(api, onRunCommand = { prompt -> pendingOpsPrompt = prompt; tab = 0 })
+                                2 -> ApprovalsScreen(api)
                                 else -> PulseScreen(api, onUnpair = { store.clear(); paired = false })
                             }
                         }

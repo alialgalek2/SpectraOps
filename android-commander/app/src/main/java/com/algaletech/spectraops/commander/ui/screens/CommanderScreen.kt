@@ -42,7 +42,12 @@ data class UiMsg(
 )
 
 @Composable
-fun CommanderScreen(store: TokenStore, api: SpectraApiClient) {
+fun CommanderScreen(
+    store: TokenStore,
+    api: SpectraApiClient,
+    initialPrompt: String? = null,
+    onPromptConsumed: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
@@ -90,6 +95,13 @@ fun CommanderScreen(store: TokenStore, api: SpectraApiClient) {
             } finally {
                 busy = false
             }
+        }
+    }
+
+    LaunchedEffect(initialPrompt) {
+        if (!initialPrompt.isNullOrBlank()) {
+            sendCommand(initialPrompt)
+            onPromptConsumed()
         }
     }
 
