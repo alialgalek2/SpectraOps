@@ -400,6 +400,13 @@
     if (b) b.setAttribute('aria-busy', 'true');
   });
 
+  document.addEventListener('change', function (e) {
+    var el = e.target;
+    if (el && el.hasAttribute('data-auto-submit') && el.form) {
+      el.form.submit();
+    }
+  });
+
   document.addEventListener('DOMContentLoaded', function () {
     Array.prototype.forEach.call(document.querySelectorAll('.dialog, .drawer'), function (n) { n.setAttribute('tabindex', '-1'); });
     Array.prototype.forEach.call(document.querySelectorAll('.overlay'), function (n) { n.setAttribute('aria-hidden', 'true'); });

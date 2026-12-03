@@ -8,11 +8,17 @@ require_once dirname(__DIR__, 3) . '/src/Database.php';
 require_once dirname(__DIR__, 3) . '/src/OperatorAuth.php';
 require_once dirname(__DIR__, 3) . '/src/Services/AiWorkforceService.php';
 require_once dirname(__DIR__, 3) . '/src/Services/ExecutiveCommanderService.php';
+require_once dirname(__DIR__, 3) . '/src/Services/CloudWorkerService.php';
+require_once dirname(__DIR__, 3) . '/src/Services/MobileCommanderController.php';
+require_once dirname(__DIR__, 3) . '/src/Services/SocialMediaService.php';
 
 use FleetHub\Database;
 use FleetHub\OperatorAuth;
 use FleetHub\Services\AiWorkforceService;
 use FleetHub\Services\ExecutiveCommanderService;
+use FleetHub\Services\CloudWorkerService;
+use FleetHub\Services\MobileCommanderController;
+use FleetHub\Services\SocialMediaService;
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $route = trim((string)($_GET['route'] ?? ''), '/');
@@ -27,7 +33,7 @@ try {
     // Helper: Worker Key Auth
     $requireWorkerAuth = static function (): void {
         $expected = trim((string)(getenv('SPECTRA_WORKER_KEY') ?: ''));
-        $provided = trim((string)($_SERVER['HTTP_X_SPECTRA_WORKER_KEY'] ?? ''));
+        $provided = trim((string)($_SERVER['HTTP_X_SPECTRA_WORKER_KEY'] ?? ($_GET['key'] ?? '')));
         if ($expected === '' || $provided === '' || !hash_equals($expected, $provided)) {
             http_response_code(401);
             echo json_encode(['status' => 'error', 'message' => 'Invalid or missing X-Spectra-Worker-Key.']);
@@ -35,10 +41,19 @@ try {
         }
     };
 
+    $runImmediateTick = static function () use ($pdo): array {
+        try {
+            return (new CloudWorkerService($pdo))->triggerImmediateTick();
+        } catch (\Throwable) {
+            return ['ok' => false, 'skipped' => true];
+        }
+    };
+
     // 1. Worker & Ingestion Endpoints
     if ($route === 'webhooks/lead' && $method === 'POST') {
         $requireWorkerAuth();
         $res = $service->enqueueLead($input);
+        $res['cloud_tick'] = $runImmediateTick();
         http_response_code(201);
         echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_SLASHES);
         exit;
@@ -85,6 +100,7 @@ try {
     if ($route === 'webhooks/payment-receipt' && $method === 'POST') {
         $requireWorkerAuth();
         $res = $service->submitPaymentReceipt($input);
+        $res['cloud_tick'] = $runImmediateTick();
         http_response_code(201);
         echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_SLASHES);
         exit;
@@ -93,6 +109,7 @@ try {
     if ($route === 'webhooks/ticket' && $method === 'POST') {
         $requireWorkerAuth();
         $res = $service->enqueueSupportTicket($input);
+        $res['cloud_tick'] = $runImmediateTick();
         http_response_code(201);
         echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_SLASHES);
         exit;
@@ -108,8 +125,18 @@ try {
     if ($route === 'webhooks/social-lead' && $method === 'POST') {
         $requireWorkerAuth();
         $res = $service->submitSocialLead($input);
+        $res['cloud_tick'] = $runImmediateTick();
         http_response_code(201);
         echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'worker/cloud-tick' && ($method === 'POST' || $method === 'GET')) {
+        $requireWorkerAuth();
+        $cw = new CloudWorkerService($pdo);
+        $q = $cw->processQueue(8, 'http_cron');
+        $s = $cw->runDueSchedules();
+        echo json_encode(['status' => 'success', 'data' => ['queue' => $q, 'schedules' => $s]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         exit;
     }
 
@@ -155,6 +182,34 @@ try {
         $cmd = new ExecutiveCommanderService($pdo);
         $res = $cmd->handleTelegramWebhook($input);
         echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'webhooks/meta' && $method === 'GET') {
+        $expected = trim((string)(getenv('META_WEBHOOK_VERIFY_TOKEN') ?: ''));
+        $token = (string)($_GET['hub_verify_token'] ?? '');
+        $challenge = (string)($_GET['hub_challenge'] ?? '');
+        if ($expected !== '' && hash_equals($expected, $token)) {
+            header('Content-Type: text/plain');
+            echo $challenge;
+            exit;
+        }
+        http_response_code(403);
+        echo 'Invalid verify token';
+        exit;
+    }
+
+    if ($route === 'webhooks/meta' && $method === 'POST') {
+        $plat = strtolower((string)($input['platform'] ?? 'facebook'));
+        $res = $service->submitSocialLead([
+            'source_channel'  => (string)($input['source_channel'] ?? ($plat === 'instagram' ? 'instagram_dm' : 'facebook_dm')),
+            'lead_name'       => (string)($input['lead_name'] ?? $input['sender_name'] ?? 'Meta Prospect'),
+            'external_handle' => (string)($input['external_handle'] ?? $input['sender_handle'] ?? ''),
+            'raw_message'     => (string)($input['raw_message'] ?? $input['message'] ?? json_encode($input)),
+            'language'        => (string)($input['language'] ?? 'en'),
+        ]);
+        $res['cloud_tick'] = $runImmediateTick();
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_SLASHES);
         exit;
     }
 
@@ -284,6 +339,105 @@ try {
     if ($route === 'commander/policies/toggle' && $method === 'POST') {
         $res = $cmdService->togglePolicy((string)($input['tool_name'] ?? ''));
         echo json_encode(['status' => 'success', 'data' => $res]);
+        exit;
+    }
+
+    if ($route === 'worker/run-now' && $method === 'POST') {
+        $cw = new CloudWorkerService($pdo);
+        $q = $cw->processQueue(8, 'manual_ui');
+        $s = $cw->runDueSchedules();
+        echo json_encode(['status' => 'success', 'data' => ['queue' => $q, 'schedules' => $s]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'commander/switch-brain' && $method === 'POST') {
+        $reg = new \FleetHub\Services\CommanderToolRegistry($pdo);
+        $res = $reg->switchCommanderBrain((string)($input['model'] ?? ''));
+        echo json_encode(['status' => 'success', 'data' => $res]);
+        exit;
+    }
+
+    if ($route === 'commander/workflows/toggle' && $method === 'POST') {
+        $wfId = (int)($input['workflow_id'] ?? 0);
+        $pdo->prepare("UPDATE ai_commander_workflows SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = ?")->execute([$wfId]);
+        echo json_encode(['status' => 'success', 'data' => ['workflow_id' => $wfId]]);
+        exit;
+    }
+
+    if ($route === 'commander/workflows/delete' && $method === 'POST') {
+        $wfId = (int)($input['workflow_id'] ?? 0);
+        $pdo->prepare("DELETE FROM ai_commander_workflows WHERE id = ?")->execute([$wfId]);
+        echo json_encode(['status' => 'success']);
+        exit;
+    }
+
+    if ($route === 'commander/routines/run' && $method === 'POST') {
+        $reg = new \FleetHub\Services\CommanderToolRegistry($pdo);
+        $res = $reg->runNamedRoutine(['slug_or_phrase' => (string)($input['slug'] ?? '')], 0, $userId);
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'connections/save' && $method === 'POST') {
+        $provider = trim((string)($input['provider'] ?? ''));
+        $enabled = !empty($input['is_enabled']) ? 1 : 0;
+        $nowExpr = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+        $pdo->prepare("UPDATE ai_app_connections SET is_enabled = ?, updated_at = {$nowExpr} WHERE provider = ?")->execute([$enabled, $provider]);
+        echo json_encode(['status' => 'success', 'data' => ['provider' => $provider, 'is_enabled' => $enabled]]);
+        exit;
+    }
+
+    if ($route === 'mobile/pair/create' && $method === 'POST') {
+        $mob = new MobileCommanderController($pdo);
+        $baseUrl = trim((string)(getenv('SPECTRA_BASE_URL') ?: 'https://spectraops.algaletech.com/public'));
+        $res = $mob->createPairing((string)($input['device_name'] ?? 'Android Commander'), $baseUrl);
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'mobile/devices/revoke' && $method === 'POST') {
+        $mob = new MobileCommanderController($pdo);
+        $res = $mob->revokeDevice((int)($input['device_id'] ?? 0));
+        echo json_encode(['status' => 'success', 'data' => $res]);
+        exit;
+    }
+
+    if ($route === 'mobile/download-apk' && $method === 'GET') {
+        $mob = new MobileCommanderController($pdo);
+        $apk = $mob->getApkInfo();
+        if (empty($apk['exists'])) {
+            http_response_code(404);
+            echo json_encode(['status' => 'error', 'message' => 'APK not compiled yet. Run: cd android-commander && .\\gradlew assembleRelease', 'apk' => $apk], JSON_UNESCAPED_SLASHES);
+            exit;
+        }
+        header('Content-Type: application/vnd.android.package-archive');
+        header('Content-Disposition: attachment; filename="SpectraOps-Commander.apk"');
+        header('Content-Length: ' . (string)$apk['size_bytes']);
+        readfile((string)$apk['path']);
+        exit;
+    }
+
+    if ($route === 'social/accounts/save' && $method === 'POST') {
+        $soc = new SocialMediaService($pdo);
+        echo json_encode(['status' => 'success', 'data' => $soc->connectAccount($input)], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'social/accounts/disconnect' && $method === 'POST') {
+        $soc = new SocialMediaService($pdo);
+        echo json_encode(['status' => 'success', 'data' => $soc->disconnectAccount((int)($input['account_id'] ?? 0))]);
+        exit;
+    }
+
+    if ($route === 'social/posts/publish' && $method === 'POST') {
+        $soc = new SocialMediaService($pdo);
+        echo json_encode(['status' => 'success', 'data' => $soc->createOrPublishPost($input)], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($route === 'social/sync' && $method === 'POST') {
+        $soc = new SocialMediaService($pdo);
+        echo json_encode(['status' => 'success', 'data' => $soc->syncEngagement()], JSON_UNESCAPED_SLASHES);
         exit;
     }
 

@@ -15,6 +15,9 @@ require_once dirname(__DIR__) . '/src/Hotfix/HotfixView.php';
 require_once dirname(__DIR__) . '/src/Services/AiWorkforceService.php';
 require_once dirname(__DIR__) . '/src/Services/AiWorkforceView.php';
 require_once dirname(__DIR__) . '/src/Services/ExecutiveCommanderService.php';
+require_once dirname(__DIR__) . '/src/Services/CloudWorkerService.php';
+require_once dirname(__DIR__) . '/src/Services/MobileCommanderController.php';
+require_once dirname(__DIR__) . '/src/Services/SocialMediaService.php';
 if (file_exists(dirname(__DIR__) . '/services/GeminiHotfixAgent.php')) {
     require_once dirname(__DIR__) . '/services/GeminiHotfixAgent.php';
 } elseif (file_exists(dirname(__DIR__) . '/src/Services/GeminiHotfixAgent.php')) {
@@ -30,6 +33,9 @@ use FleetHub\Hotfix\HotfixView;
 use FleetHub\Services\AiWorkforceService;
 use FleetHub\Services\AiWorkforceView;
 use FleetHub\Services\ExecutiveCommanderService;
+use FleetHub\Services\CloudWorkerService;
+use FleetHub\Services\MobileCommanderController;
+use FleetHub\Services\SocialMediaService;
 use App\Services\LicenseManager;
 use App\Services\VendPulseLicenseService;
 use App\Services\GeminiHotfixAgent;
@@ -1351,7 +1357,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
 }
 
 // Action: AI Workforce control-plane actions
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['ai_trigger_briefing', 'ai_decide_approval', 'ai_toggle_agent', 'ai_save_agent', 'ai_save_kb', 'ai_toggle_kb', 'ai_delete_kb', 'ai_convert_to_invoice', 'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder', 'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop', 'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_policy'], true)) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['ai_trigger_briefing', 'ai_decide_approval', 'ai_toggle_agent', 'ai_save_agent', 'ai_save_kb', 'ai_toggle_kb', 'ai_delete_kb', 'ai_convert_to_invoice', 'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder', 'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop', 'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection', 'ai_mob_pair_create', 'ai_mob_revoke', 'ai_social_connect', 'ai_social_disconnect', 'ai_social_publish', 'ai_social_sync'], true)) {
     $aiAction = (string)$_POST['action'];
     $uRole = strtolower((string)($_SESSION['fleet_user_role'] ?? 'viewer'));
     $uid = (int)($_SESSION['fleet_user_id'] ?? 0);
@@ -1361,9 +1367,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
         'ai_toggle_agent', 'ai_save_agent' => 'ai_agents',
         'ai_save_kb', 'ai_toggle_kb', 'ai_delete_kb' => 'ai_knowledge',
         'ai_create_invoice', 'ai_record_receipt', 'ai_run_collections_sweep', 'ai_trigger_invoice_reminder' => 'ai_finance',
-        'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead' => 'ai_growth',
+        'ai_create_content', 'ai_run_marketing_sweep', 'ai_simulate_social_lead', 'ai_social_connect', 'ai_social_disconnect', 'ai_social_publish', 'ai_social_sync' => 'ai_growth',
         'ai_create_project', 'ai_run_project_qa', 'ai_run_delivery_sweep', 'ai_generate_sop' => 'ai_delivery',
-        'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_policy' => 'ai_commander',
+        'ai_cmd_chat', 'ai_cmd_confirm', 'ai_cmd_new_session', 'ai_cmd_save_memory', 'ai_cmd_del_memory', 'ai_cmd_toggle_policy', 'ai_cmd_switch_brain', 'ai_cmd_run_worker', 'ai_cmd_run_routine', 'ai_cmd_toggle_workflow', 'ai_cmd_del_workflow', 'ai_cmd_toggle_connection' => 'ai_commander',
+        'ai_mob_pair_create', 'ai_mob_revoke' => 'ai_mobile',
         default => 'ai_briefing',
     };
     if ($uRole !== 'admin') {
@@ -1527,6 +1534,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
             $cmdSvc = new ExecutiveCommanderService($pdo);
             $res = $cmdSvc->togglePolicy((string)($_POST['tool_name'] ?? ''));
             $_SESSION['flash_feedback'] = ['msg' => "Policy for {$res['tool_name']} set to {$res['autonomy_mode']}.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_cmd_switch_brain') {
+            $reg = new \FleetHub\Services\CommanderToolRegistry($pdo);
+            $res = $reg->switchCommanderBrain((string)($_POST['model'] ?? ''));
+            $_SESSION['flash_feedback'] = ['msg' => "Commander brain switched to {$res['active_model']}.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_cmd_run_worker') {
+            $cw = new CloudWorkerService($pdo);
+            $q = $cw->processQueue(8, 'manual_ui');
+            $s = $cw->runDueSchedules();
+            $_SESSION['flash_feedback'] = ['msg' => "Cloud worker tick: {$q['tasks_completed']} completed, " . count($s['triggered']) . " schedule(s) ran.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_cmd_run_routine') {
+            $cmdSvc = new ExecutiveCommanderService($pdo);
+            $sid = (int)($_POST['session_id'] ?? 0) ?: $cmdSvc->getOrCreateActiveSession('web_console');
+            $slug = trim((string)($_POST['slug'] ?? ''));
+            $cmdSvc->chat($sid, "Run the named routine '{$slug}' and summarize the findings concisely.", $uid);
+            $_SESSION['flash_feedback'] = ['msg' => "Executed routine '{$slug}'.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_cmd_toggle_workflow') {
+            $wfId = (int)($_POST['workflow_id'] ?? 0);
+            $pdo->prepare("UPDATE ai_commander_workflows SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = ?")->execute([$wfId]);
+            $_SESSION['flash_feedback'] = ['msg' => "Workflow #{$wfId} status updated.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_cmd_del_workflow') {
+            $wfId = (int)($_POST['workflow_id'] ?? 0);
+            $pdo->prepare("DELETE FROM ai_commander_workflows WHERE id = ?")->execute([$wfId]);
+            $_SESSION['flash_feedback'] = ['msg' => "Workflow #{$wfId} deleted.", 'type' => 'info'];
+        } elseif ($aiAction === 'ai_cmd_toggle_connection') {
+            $prov = trim((string)($_POST['provider'] ?? ''));
+            $nowExpr = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+            $pdo->prepare("UPDATE ai_app_connections SET is_enabled = CASE WHEN is_enabled = 1 THEN 0 ELSE 1 END, updated_at = {$nowExpr} WHERE provider = ?")->execute([$prov]);
+            $_SESSION['flash_feedback'] = ['msg' => "Connector '{$prov}' updated.", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_mob_pair_create') {
+            $mob = new MobileCommanderController($pdo);
+            $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+            $host = $_SERVER['HTTP_HOST'] ?? 'localhost:8080';
+            $dir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/dashboard.php')), '/');
+            $baseUrl = trim((string)(getenv('SPECTRA_BASE_URL') ?: "{$scheme}://{$host}{$dir}"));
+            $_SESSION['mob_pair_result'] = $mob->createPairing((string)($_POST['device_name'] ?? 'Android Commander'), $baseUrl);
+            $_SESSION['flash_feedback'] = ['msg' => 'Generated 15-minute QR pairing token. Scan with SpectraOps Commander Android app.', 'type' => 'success'];
+        } elseif ($aiAction === 'ai_mob_revoke') {
+            $mob = new MobileCommanderController($pdo);
+            $devId = (int)($_POST['device_id'] ?? 0);
+            $mob->revokeDevice($devId);
+            $_SESSION['flash_feedback'] = ['msg' => "Device #{$devId} access revoked.", 'type' => 'info'];
+        } elseif ($aiAction === 'ai_social_connect') {
+            $soc = new SocialMediaService($pdo);
+            $res = $soc->connectAccount($_POST);
+            $_SESSION['flash_feedback'] = ['msg' => "Connected {$res['platform']} account (#{$res['account_id']}).", 'type' => 'success'];
+        } elseif ($aiAction === 'ai_social_disconnect') {
+            $soc = new SocialMediaService($pdo);
+            $soc->disconnectAccount((int)($_POST['account_id'] ?? 0));
+            $_SESSION['flash_feedback'] = ['msg' => 'Social account disconnected.', 'type' => 'info'];
+        } elseif ($aiAction === 'ai_social_publish') {
+            $soc = new SocialMediaService($pdo);
+            $res = $soc->createOrPublishPost($_POST);
+            $stTxt = $res['status'] ?? ($res['ok'] ? 'published' : 'failed');
+            $_SESSION['flash_feedback'] = ['msg' => "Social post #{$res['post_id']} ({$res['platform']}): {$stTxt}.", 'type' => !empty($res['ok']) ? 'success' : 'danger'];
+        } elseif ($aiAction === 'ai_social_sync') {
+            $soc = new SocialMediaService($pdo);
+            $res = $soc->syncEngagement();
+            $_SESSION['flash_feedback'] = ['msg' => "Synced {$res['posts_synced']} published social post(s).", 'type' => 'success'];
         }
     } catch (\Throwable $e) {
         $_SESSION['flash_feedback'] = ['msg' => $e->getMessage(), 'type' => 'danger'];
@@ -2431,6 +2496,9 @@ try {
     } elseif ($activePage === 'ai_growth') {
         $aiContentCalendar = $pdo->query("SELECT * FROM ai_content_calendar ORDER BY scheduled_date DESC, id DESC LIMIT 100")->fetchAll(PDO::FETCH_ASSOC);
         $aiMarketingLeads = $pdo->query("SELECT * FROM ai_marketing_leads ORDER BY id DESC LIMIT 100")->fetchAll(PDO::FETCH_ASSOC);
+        $socSvc = new SocialMediaService($pdo);
+        $aiSocialAccounts = $socSvc->listAccounts();
+        $aiSocialPosts = $socSvc->listPosts(30);
         $aiGrowthKpis = [
             'drafted_content'  => (int)$pdo->query("SELECT COUNT(*) FROM ai_content_calendar WHERE status IN ('planned', 'drafted')")->fetchColumn(),
             'awaiting_signoff' => (int)$pdo->query("SELECT COUNT(*) FROM ai_content_calendar WHERE status = 'awaiting_approval'")->fetchColumn(),
@@ -2450,6 +2518,7 @@ try {
     } elseif ($activePage === 'ai_commander') {
         $cmdSvc = new ExecutiveCommanderService($pdo);
         $cmdReg = new \FleetHub\Services\CommanderToolRegistry($pdo);
+        $cwSvc  = new CloudWorkerService($pdo);
         $aiCmdSessionId = $cmdSvc->getOrCreateActiveSession('web_console');
         $aiCmdPulse = $cmdReg->getExecutivePulse()['pulse'] ?? [];
         $stMsg = $pdo->prepare("SELECT * FROM ai_commander_messages WHERE session_id = ? ORDER BY id ASC LIMIT 60");
@@ -2458,6 +2527,18 @@ try {
         $aiCmdMemories = $pdo->query("SELECT * FROM ai_persistent_memory ORDER BY importance DESC, id DESC LIMIT 30")->fetchAll(PDO::FETCH_ASSOC);
         $aiCmdPolicies = $pdo->query("SELECT * FROM ai_commander_policies ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
         $aiCmdPending = $_SESSION['cmd_pending_action'] ?? null;
+        $aiCmdBrain = $cmdSvc->getActiveBrain();
+        $aiCmdWorkerStatus = $cwSvc->getStatus();
+        $aiCmdWorkflows = $pdo->query("SELECT * FROM ai_commander_workflows ORDER BY id DESC LIMIT 20")->fetchAll(PDO::FETCH_ASSOC);
+        $aiCmdRoutines = $pdo->query("SELECT * FROM ai_commander_routines WHERE is_active = 1 ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        $aiCmdConnections = $pdo->query("SELECT * FROM ai_app_connections ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+    } elseif ($activePage === 'ai_mobile') {
+        $mobCtrl = new MobileCommanderController($pdo);
+        $aiMobDevices = $mobCtrl->listDevices();
+        $aiMobApk = $mobCtrl->getApkInfo();
+        $aiMobAlertsCount = (int)$pdo->query("SELECT COUNT(*) FROM ai_mobile_alerts WHERE is_acknowledged = 0")->fetchColumn();
+        $aiMobPairResult = $_SESSION['mob_pair_result'] ?? null;
+        unset($_SESSION['mob_pair_result']);
     }
 } catch (\Throwable $e) {
     // AI Workforce tables may not exist in older fixtures
@@ -2508,6 +2589,7 @@ if ($filterStatus !== 'all') {
 <a class="rail-link" href="?page=products" <?= so_current($activePage, 'products') ?> title="Products"><span class="rail-link-main"><?= so_icon('package') ?><span class="rail-label">Products</span></span><span class="count"><?= count($products) ?></span></a>
 <div class="rail-group">AI Workforce</div>
 <a class="rail-link" href="?page=ai_commander" <?= so_current($activePage, 'ai_commander') ?> title="Commander"><span class="rail-link-main"><?= so_icon('cpu') ?><span class="rail-label">Commander</span></span></a>
+<a class="rail-link" href="?page=ai_mobile" <?= so_current($activePage, 'ai_mobile') ?> title="Mobile App"><span class="rail-link-main"><?= so_icon('activity') ?><span class="rail-label">Mobile App</span></span></a>
 <a class="rail-link" href="?page=ai_briefing" <?= so_current($activePage, 'ai_briefing') ?> title="Briefing"><span class="rail-link-main"><?= so_icon('sparkles') ?><span class="rail-label">Briefing</span></span></a>
 <a class="rail-link" href="?page=ai_approvals" <?= so_current($activePage, 'ai_approvals') ?> title="Approvals"><span class="rail-link-main"><?= so_icon('check-circle') ?><span class="rail-label">Approvals</span></span><span class="count <?= $pendingAiApprovalsCount > 0 ? 'count-warn' : '' ?>"><?= (int)$pendingAiApprovalsCount ?></span></a>
 <a class="rail-link" href="?page=ai_agents" <?= so_current($activePage, 'ai_agents') ?> title="Agents"><span class="rail-link-main"><?= so_icon('bot') ?><span class="rail-label">Agents</span></span></a>
@@ -2558,6 +2640,8 @@ if ($filterStatus !== 'all') {
       <h1>Users</h1><p>People who can sign in to this console.</p>
     <?php elseif ($activePage === 'ai_commander'): ?>
       <h1>Executive Commander</h1><p>Top-level autonomous assistant governing SpectraOps fleet, finance, approvals, and agents.</p>
+    <?php elseif ($activePage === 'ai_mobile'): ?>
+      <h1>Mobile App &amp; QR Pairing</h1><p>Pair your SpectraOps Commander Android app, manage bearer tokens, and download signed APKs.</p>
     <?php elseif ($activePage === 'ai_briefing'): ?>
       <h1>Morning Briefing</h1><p>Daily executive summary from the Groq CEO reporter.</p>
     <?php elseif ($activePage === 'ai_approvals'): ?>
@@ -3238,7 +3322,17 @@ if ($filterStatus !== 'all') {
 
 <?php elseif ($activePage === 'ai_commander'): ?>
 <!-- ================= VIEW: AI EXECUTIVE COMMANDER ================= -->
-<?= AiWorkforceView::renderCommander($aiCmdPulse, $aiCmdMessages, $aiCmdMemories, $aiCmdPolicies, $aiCmdSessionId, $isAdmin, (string)($_SESSION['csrf_token'] ?? ''), $aiCmdPending) ?>
+<?= AiWorkforceView::renderCommander($aiCmdPulse, $aiCmdMessages, $aiCmdMemories, $aiCmdPolicies, $aiCmdSessionId, $isAdmin, (string)($_SESSION['csrf_token'] ?? ''), $aiCmdPending, [
+    'active_brain'  => $aiCmdBrain ?? 'openai/gpt-oss-120b',
+    'worker_status' => $aiCmdWorkerStatus ?? [],
+    'workflows'     => $aiCmdWorkflows ?? [],
+    'routines'      => $aiCmdRoutines ?? [],
+    'connections'   => $aiCmdConnections ?? [],
+]) ?>
+
+<?php elseif ($activePage === 'ai_mobile'): ?>
+<!-- ================= VIEW: AI MOBILE COMMANDER ================= -->
+<?= AiWorkforceView::renderMobileApp($aiMobDevices ?? [], $aiMobApk ?? [], (int)($aiMobAlertsCount ?? 0), $isAdmin, (string)($_SESSION['csrf_token'] ?? ''), $aiMobPairResult ?? null) ?>
 
 <?php elseif ($activePage === 'ai_briefing'): ?>
 <!-- ================= VIEW: AI BRIEFING ================= -->
@@ -3262,7 +3356,7 @@ if ($filterStatus !== 'all') {
 
 <?php elseif ($activePage === 'ai_growth'): ?>
 <!-- ================= VIEW: AI GROWTH & CONTENT ================= -->
-<?= AiWorkforceView::renderGrowth($aiContentCalendar, $aiMarketingLeads, $aiGrowthKpis, $isAdmin, (string)($_SESSION['csrf_token'] ?? '')) ?>
+<?= AiWorkforceView::renderGrowth($aiContentCalendar, $aiMarketingLeads, $aiGrowthKpis, $isAdmin, (string)($_SESSION['csrf_token'] ?? ''), $aiSocialAccounts ?? [], $aiSocialPosts ?? []) ?>
 
 <?php elseif ($activePage === 'ai_delivery'): ?>
 <!-- ================= VIEW: AI DELIVERY & SOPS ================= -->
@@ -3950,6 +4044,8 @@ if ($filterStatus !== 'all') {
               <option value="qwen/qwen3.8-27b">Qwen 3.8 27B (Bilingual Arabic/English &amp; Proposals)</option>
               <option value="openai/gpt-oss-20b">OpenAI GPT-OSS 20B (Ultra-Fast Summaries &amp; Briefings)</option>
               <option value="llama-3.3-70b-versatile">Llama 3.3 70B Versatile</option>
+              <option value="openrouter/google/gemma-4-27b-it:free">OpenRouter · Gemma 4 27B (Free)</option>
+              <option value="openrouter/qwen/qwen-2.5-72b-instruct:free">OpenRouter · Qwen 2.5 72B (Free)</option>
             </select>
           </div>
           <div class="field">

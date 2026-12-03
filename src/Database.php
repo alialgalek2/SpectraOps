@@ -567,6 +567,24 @@ class Database {
                 if (is_file($phase5Migration)) {
                     $pdo->exec((string)file_get_contents($phase5Migration));
                 }
+
+                // Step 1: 24/7 Cloud PHP Worker, Workflows, Routines & Connectors
+                $step1Migration = dirname(__DIR__) . '/database/migrations/' . ($driver === 'sqlite' ? '2026_12_step1_cloud_worker_247_sqlite.sql' : '2026_12_step1_cloud_worker_247.sql');
+                if (is_file($step1Migration)) {
+                    $pdo->exec((string)file_get_contents($step1Migration));
+                }
+
+                // Step 2: Mobile Commander Devices & Push Alerts
+                $step2Migration = dirname(__DIR__) . '/database/migrations/' . ($driver === 'sqlite' ? '2026_12_step2_mobile_commander_sqlite.sql' : '2026_12_step2_mobile_commander.sql');
+                if (is_file($step2Migration)) {
+                    $pdo->exec((string)file_get_contents($step2Migration));
+                }
+
+                // Step 3: Social Media Publishing & Scheduling Engine
+                $step3Migration = dirname(__DIR__) . '/database/migrations/' . ($driver === 'sqlite' ? '2026_12_step3_social_media_engine_sqlite.sql' : '2026_12_step3_social_media_engine.sql');
+                if (is_file($step3Migration)) {
+                    $pdo->exec((string)file_get_contents($step3Migration));
+                }
             } catch (\Throwable) {}
 
             // Ensure VendPulse product exists in central_products

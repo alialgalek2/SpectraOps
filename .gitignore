@@ -77,3 +77,7 @@ Thumbs.db
 *.bak
 test_*.txt
 .design-backup/
+.trash/
+android-commander/.gradle/
+android-commander/build/
+android-commander/app/build/

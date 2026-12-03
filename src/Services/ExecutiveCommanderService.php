@@ -7,6 +7,8 @@ use PDO;
 use RuntimeException;
 
 require_once __DIR__ . '/CommanderToolRegistry.php';
+require_once __DIR__ . '/CloudWorkerService.php';
+require_once __DIR__ . '/MobileCommanderController.php';
 
 /**
  * Executive Commander Reasoning Engine:
@@ -76,13 +78,16 @@ class ExecutiveCommanderService
         $finalReply = '';
 
         for ($hop = 0; $hop < 5; $hop++) {
-            $resp = $this->callGroq($messages, $tools);
+            $llmMeta = $this->callLlm($messages, $tools);
+            $resp = $llmMeta['data'];
+            $usedProvider = $llmMeta['provider'];
+            $usedModel = $llmMeta['model'];
             $usage = $resp['usage'] ?? [];
             $inTok = (int)($usage['prompt_tokens'] ?? 0);
             $outTok = (int)($usage['completion_tokens'] ?? 0);
             $totalTokens += ($inTok + $outTok);
             if ($inTok > 0 || $outTok > 0) {
-                $this->logSpend($inTok, $outTok, (string)($resp['model'] ?? 'openai/gpt-oss-120b'));
+                $this->logSpend($inTok, $outTok, (string)($resp['model'] ?? $usedModel), $usedProvider);
             }
 
             $choiceMsg = $resp['choices'][0]['message'] ?? [];
@@ -216,6 +221,14 @@ class ExecutiveCommanderService
             }
 
             $this->sendTelegramNotification($md);
+            MobileCommanderController::pushAlert(
+                $this->pdo,
+                ($p['open_errors'] ?? 0) > 0 ? 'critical' : 'warning',
+                'fleet_offline',
+                'Executive Commander Proactive Alert',
+                implode(' · ', $alerts),
+                'commander'
+            );
         }
 
         return ['ok' => true, 'alerts_count' => count($alerts), 'alerts' => $alerts, 'pulse' => $p];
@@ -301,52 +314,27 @@ class ExecutiveCommanderService
         $this->pdo->prepare("UPDATE ai_commander_sessions SET updated_at = {$now} WHERE id = ?")->execute([$sessionId]);
     }
 
-    private function callGroq(array $messages, array $tools): array
+    public function getActiveBrain(): string
     {
-        if ($this->llmTransport !== null) {
-            return ($this->llmTransport)($messages, $tools);
-        }
-
-        $apiKey = trim((string)(getenv('GROQ_API_KEY') ?: ($_ENV['GROQ_API_KEY'] ?? '')));
-        if ($apiKey === '') {
-            throw new RuntimeException('GROQ_API_KEY is not configured in .env.', 500);
-        }
-        $base = rtrim((string)(getenv('GROQ_BASE_URL') ?: 'https://api.groq.com/openai/v1'), '/');
-        $model = trim((string)(getenv('DEFAULT_GROQ_MODEL') ?: 'openai/gpt-oss-120b'));
-
-        $ch = curl_init("{$base}/chat/completions");
-        curl_setopt_array($ch, [
-            CURLOPT_POST           => true,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT        => 60,
-            CURLOPT_HTTPHEADER     => [
-                'Content-Type: application/json',
-                'Authorization: Bearer ' . $apiKey,
-            ],
-            CURLOPT_POSTFIELDS     => json_encode([
-                'model'       => $model,
-                'messages'    => $messages,
-                'tools'       => $tools,
-                'tool_choice' => 'auto',
-                'temperature' => 0.2,
-            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        ]);
-        $raw = curl_exec($ch);
-        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err = curl_error($ch);
-        unset($ch);
-
-        if ($raw === false || $code < 200 || $code >= 300) {
-            throw new RuntimeException("Groq Commander API failed (HTTP {$code})" . ($err !== '' ? ": {$err}" : ''));
-        }
-        $decoded = json_decode((string)$raw, true);
-        if (!is_array($decoded)) {
-            throw new RuntimeException('Invalid JSON from Groq Commander API.');
-        }
-        return $decoded;
+        try {
+            $m = (string)($this->pdo->query("SELECT model FROM ai_agents WHERE slug = 'executive-commander' LIMIT 1")->fetchColumn() ?: '');
+            if ($m !== '') return $m;
+        } catch (\Throwable) {}
+        return trim((string)(getenv('DEFAULT_GROQ_MODEL') ?: 'openai/gpt-oss-120b'));
     }
 
-    private function logSpend(int $inputTokens, int $outputTokens, string $model): void
+    private function callLlm(array $messages, array $tools): array
+    {
+        if ($this->llmTransport !== null) {
+            $brain = $this->getActiveBrain();
+            $resp = ($this->llmTransport)($messages, $tools, $brain, false);
+            return ['data' => $resp, 'provider' => 'groq', 'model' => (string)($resp['model'] ?? $brain)];
+        }
+        $worker = new CloudWorkerService($this->pdo);
+        return $worker->callLlmChat($this->getActiveBrain(), $messages, $tools, false);
+    }
+
+    private function logSpend(int $inputTokens, int $outputTokens, string $model, string $provider = 'groq'): void
     {
         try {
             $agId = (int)($this->pdo->query("SELECT id FROM ai_agents WHERE slug = 'executive-commander' LIMIT 1")->fetchColumn() ?: 0);
@@ -357,11 +345,11 @@ class ExecutiveCommanderService
                 VALUES (?, 'manual', '{\"source\":\"commander\"}', 'completed', {$now}, {$now})
             ")->execute([$agId]);
             $taskId = (int)$this->pdo->lastInsertId();
-            $cost = round((($inputTokens / 1_000_000) * 0.15) + (($outputTokens / 1_000_000) * 0.60), 5);
+            $cost = str_ends_with($model, ':free') ? 0.0 : round((($inputTokens / 1_000_000) * 0.15) + (($outputTokens / 1_000_000) * 0.60), 5);
             $this->pdo->prepare("
                 INSERT INTO ai_spend_logs (task_id, agent_id, provider, model, input_tokens, output_tokens, estimated_cost_usd, created_at)
-                VALUES (?, ?, 'groq', ?, ?, ?, ?, {$now})
-            ")->execute([$taskId, $agId, $model, $inputTokens, $outputTokens, $cost]);
+                VALUES (?, ?, ?, ?, ?, ?, ?, {$now})
+            ")->execute([$taskId, $agId, $provider, $model, $inputTokens, $outputTokens, $cost]);
         } catch (\Throwable) {}
     }
 

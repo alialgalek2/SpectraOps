@@ -1,0 +1,73 @@
+{
+    "app": "SpectraOps Executive Commander",
+    "version": "2026.12.step4",
+    "generated_at": "2026-12-03T07:20:25+00:00",
+    "migrations": {
+        "2026_12_phase5_executive_commander.sql": "d80b60e0473773ef623dd5dc683a6d6dea0f57d5217eea82a22331d6bdb02bc6",
+        "2026_12_phase5_executive_commander_sqlite.sql": "07c376816a10e8d225d02e0d5007027069dcd8b51c8c4b24ac06bf0503ead1af",
+        "2026_12_step1_cloud_worker_247.sql": "f5d8dff9a49720be3e198a86a2e72abd049ed5b1738a5fbdb66483a4835282af",
+        "2026_12_step1_cloud_worker_247_sqlite.sql": "9a5c80b96fca5adea37222c69763273be090f82dde9a1f7da05d88d8084c86e2",
+        "2026_12_step2_mobile_commander.sql": "5aedcc2cd6aec2d82ca66ed8311b2d16a1b2db4b011b5ec1b7c520e451af5efc",
+        "2026_12_step2_mobile_commander_sqlite.sql": "dee1310038b6cb8c9074b193f6d25c1efa4561985404f72684462105313c94ff",
+        "2026_12_step3_social_media_engine.sql": "007707125d8f58e93bedc9bc1cff6f168e161183f524682c77542b18adbb7f35",
+        "2026_12_step3_social_media_engine_sqlite.sql": "5a8c767b1cf55c2d40cf2d76a0e68349e62f6d9d18f24b3466cd9ee8a72277a5"
+    },
+    "artifacts": {
+        "cron_worker.php": {
+            "sha256": "52b9fd31810e8323cafea3a829afbce3110fb4cc63e8e6db021ea17c8f29a6b7",
+            "bytes": 824
+        },
+        "src/Database.php": {
+            "sha256": "1a3534848f168ffc459fa3f940290272111acfa8592d1164b4e12676e6d89235",
+            "bytes": 39217
+        },
+        "src/Services/CloudWorkerService.php": {
+            "sha256": "e048a7d5f397bac871eaed764c38af4203ca039e94765457c9af8d202203e947",
+            "bytes": 20179
+        },
+        "src/Services/ExecutiveCommanderService.php": {
+            "sha256": "2632046e170157f184ab9715cd887eea46b025a73f0025925dde8a7ad9015c98",
+            "bytes": 17817
+        },
+        "src/Services/CommanderToolRegistry.php": {
+            "sha256": "ad0ebe11f6c5df13ab852a2bceb255077d804f9edc558eb560413b8c16b05135",
+            "bytes": 45276
+        },
+        "src/Services/MobileCommanderController.php": {
+            "sha256": "42d0f607667b16e45bdef7465c34644e7b018cf97ae6149290875bbf774a412c",
+            "bytes": 10464
+        },
+        "src/Services/QrSvgEncoder.php": {
+            "sha256": "238e281586b083f64a2752c3e88df13e060bc40d38baa7909a3b50e18e5b5352",
+            "bytes": 11342
+        },
+        "src/Services/SocialMediaService.php": {
+            "sha256": "85e58818ed0dd0ef109839c19df316fcd0eb37c574e9dd16e31325dbc09f9099",
+            "bytes": 17543
+        },
+        "src/Services/AiWorkforceService.php": {
+            "sha256": "b64e4e91609caedfdeb0521329a49ce476a308cf2bd422574095fef2733906cf",
+            "bytes": 75828
+        },
+        "src/Services/AiWorkforceView.php": {
+            "sha256": "e9c82201daa049cd5d07ce8d79fbd33240accb8c359d19bb41c518e8a54033c1",
+            "bytes": 91772
+        },
+        "public/api/ai/router.php": {
+            "sha256": "7f90aeb3ec46e8874d557bb5fe16a00886821be9f4c55464569aae161b630888",
+            "bytes": 20660
+        },
+        "public/api/mobile/router.php": {
+            "sha256": "1a5c8c25b6ec5598412b8aa4edbad98573e52a2dcd70e8cade2d7f4024ae2413",
+            "bytes": 3259
+        },
+        "public/dashboard.php": {
+            "sha256": "d21cf3aa1da5d06c4a4f5c56d51ddc6e003edabb62ab48a868bb0fc2deae8fbc",
+            "bytes": 238452
+        },
+        "public/assets/js/spectraops-ui.js": {
+            "sha256": "a56cb037ab62fb5400dc4a8b58a7068eb929ae728c46c2dfb4829110736b5065",
+            "bytes": 23268
+        }
+    }
+}

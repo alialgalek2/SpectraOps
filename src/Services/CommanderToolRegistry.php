@@ -8,6 +8,7 @@ use RuntimeException;
 
 require_once __DIR__ . '/AiWorkforceService.php';
 require_once __DIR__ . '/AiDispatchService.php';
+require_once __DIR__ . '/SocialMediaService.php';
 
 /**
  * Executive Tool Registry exposing SpectraOps internal control-plane modules
@@ -112,6 +113,95 @@ class CommanderToolRegistry
                 ],
                 'required' => ['target', 'subject', 'body'],
             ]),
+            $this->fn('switch_commander_brain', 'Switch Executive Commander active LLM model between Groq (openai/gpt-oss-120b, qwen/qwen3.8-27b, openai/gpt-oss-20b) and OpenRouter (e.g. openrouter/google/gemma-4-27b-it:free, openrouter/qwen/qwen-2.5-72b-instruct:free).', [
+                'type' => 'object',
+                'properties' => [
+                    'model' => ['type' => 'string', 'description' => 'Target model identifier'],
+                ],
+                'required' => ['model'],
+            ]),
+            $this->fn('run_security_audit', 'Run a non-destructive defensive security audit (HTTPS, security headers, server banner leakage, sensitive path exposure) across company domains.', [
+                'type' => 'object',
+                'properties' => [
+                    'targets' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'Optional list of domains (default: algaletech.com, spectraops.algaletech.com, prismedu.algaletech.com)'],
+                ],
+            ]),
+            $this->fn('create_scheduled_workflow', 'Create or toggle a persistent 24/7 recurring natural-language workflow executed by the cloud worker.', [
+                'type' => 'object',
+                'properties' => [
+                    'name'               => ['type' => 'string'],
+                    'instruction_prompt' => ['type' => 'string'],
+                    'schedule_type'      => ['type' => 'string', 'enum' => ['hourly', 'daily', 'weekly', 'interval_hours']],
+                    'run_time_cat'       => ['type' => 'string', 'description' => 'HH:MM in CAT (UTC+2), default 09:00'],
+                    'day_of_week'        => ['type' => 'integer', 'description' => '0 (Sun) to 6 (Sat) for weekly schedules'],
+                    'interval_hours'     => ['type' => 'integer', 'description' => 'Hours interval when schedule_type=interval_hours'],
+                    'requires_approval'  => ['type' => 'boolean'],
+                ],
+                'required' => ['name', 'instruction_prompt'],
+            ]),
+            $this->fn('run_named_routine', 'Execute a saved multi-step named routine by slug or trigger phrase, or save a new routine when save_new=true.', [
+                'type' => 'object',
+                'properties' => [
+                    'slug_or_phrase'  => ['type' => 'string', 'description' => 'Routine slug or EN/AR trigger phrase'],
+                    'save_new'        => ['type' => 'boolean', 'description' => 'Set true to create/update a routine'],
+                    'title'           => ['type' => 'string'],
+                    'trigger_phrases' => ['type' => 'string'],
+                    'steps'           => ['type' => 'array', 'items' => ['type' => 'object']],
+                ],
+                'required' => ['slug_or_phrase'],
+            ]),
+            $this->fn('check_corporate_inbox', 'Fetch and summarize recent unread emails from info@algaletech.com via IMAP when configured.', [
+                'type' => 'object',
+                'properties' => [
+                    'limit' => ['type' => 'integer', 'description' => 'Max unread emails to fetch (default 10)'],
+                ],
+            ]),
+            $this->fn('draft_corporate_email', 'Queue an outbound email draft from info@algaletech.com into ai_approvals for founder sign-off.', [
+                'type' => 'object',
+                'properties' => [
+                    'to'      => ['type' => 'string'],
+                    'subject' => ['type' => 'string'],
+                    'body'    => ['type' => 'string'],
+                ],
+                'required' => ['to', 'subject', 'body'],
+            ]),
+            $this->fn('call_external_connector', 'Dispatch an authenticated action to a configured external connector (composio_bridge or wordpress_wpvibe).', [
+                'type' => 'object',
+                'properties' => [
+                    'provider' => ['type' => 'string', 'enum' => ['composio_bridge', 'wordpress_wpvibe']],
+                    'action'   => ['type' => 'string'],
+                    'payload'  => ['type' => 'object'],
+                ],
+                'required' => ['provider', 'action'],
+            ]),
+            $this->fn('publish_social_post', 'Publish a bilingual or EN/AR post immediately to a connected company social media account (facebook, instagram, linkedin).', [
+                'type' => 'object',
+                'properties' => [
+                    'platform'   => ['type' => 'string', 'enum' => ['facebook', 'instagram', 'linkedin']],
+                    'caption'    => ['type' => 'string'],
+                    'media_url'  => ['type' => 'string', 'description' => 'Public HTTPS image URL (required for Instagram)'],
+                    'language'   => ['type' => 'string', 'enum' => ['en', 'ar', 'bilingual']],
+                    'account_id' => ['type' => 'integer'],
+                ],
+                'required' => ['platform', 'caption'],
+            ]),
+            $this->fn('schedule_social_campaign', 'Schedule a social media post for automated 24/7 cloud publishing at a future UTC datetime.', [
+                'type' => 'object',
+                'properties' => [
+                    'platform'      => ['type' => 'string', 'enum' => ['facebook', 'instagram', 'linkedin']],
+                    'caption'       => ['type' => 'string'],
+                    'scheduled_for' => ['type' => 'string', 'description' => 'YYYY-MM-DD HH:MM:SS UTC'],
+                    'media_url'     => ['type' => 'string'],
+                    'language'      => ['type' => 'string', 'enum' => ['en', 'ar', 'bilingual']],
+                ],
+                'required' => ['platform', 'caption', 'scheduled_for'],
+            ]),
+            $this->fn('sync_social_engagement', 'Sync post likes/comments and optionally ingest social inquiries into ai_marketing_leads.', [
+                'type' => 'object',
+                'properties' => [
+                    'account_id' => ['type' => 'integer'],
+                ],
+            ]),
         ];
     }
 
@@ -142,6 +232,16 @@ class CommanderToolRegistry
             'stage_ota_release'         => $this->stageOtaRelease($args),
             'manage_client_license'     => $this->manageClientLicense($args),
             'dispatch_external_webhook' => $this->dispatchExternalWebhook($args),
+            'switch_commander_brain'    => $this->switchCommanderBrain((string)($args['model'] ?? '')),
+            'run_security_audit'        => $this->runSecurityAudit(is_array($args['targets'] ?? null) ? $args['targets'] : []),
+            'create_scheduled_workflow' => $this->createScheduledWorkflow($args),
+            'run_named_routine'         => $this->runNamedRoutine($args, $sessionId, $userId),
+            'check_corporate_inbox'     => $this->checkCorporateInbox((int)($args['limit'] ?? 10)),
+            'draft_corporate_email'     => $this->draftCorporateEmail($args),
+            'call_external_connector'   => $this->callExternalConnector($args),
+            'publish_social_post'       => (new SocialMediaService($this->pdo))->createOrPublishPost(array_merge($args, ['publish_now' => true])),
+            'schedule_social_campaign'  => (new SocialMediaService($this->pdo))->createOrPublishPost(array_merge($args, ['publish_now' => false])),
+            'sync_social_engagement'    => (new SocialMediaService($this->pdo))->syncEngagement(isset($args['account_id']) ? (int)$args['account_id'] : null),
             default                     => ['ok' => false, 'error' => "Unknown tool: {$toolName}"],
         };
     }
@@ -419,6 +519,310 @@ class CommanderToolRegistry
             'draft_content'  => (string)($args['body'] ?? ''),
         ]);
         return ['ok' => true, 'dispatch' => $res];
+    }
+
+    public function switchCommanderBrain(string $model): array
+    {
+        $model = trim($model);
+        if ($model === '') {
+            return ['ok' => false, 'error' => 'Model identifier is required.'];
+        }
+        $now = $this->nowExpr();
+        $this->pdo->prepare("UPDATE ai_agents SET model = ?, updated_at = {$now} WHERE slug = 'executive-commander'")
+            ->execute([substr($model, 0, 120)]);
+        $provider = str_starts_with($model, 'openrouter/') ? 'openrouter' : 'groq';
+        return ['ok' => true, 'active_model' => $model, 'provider' => $provider];
+    }
+
+    public function runSecurityAudit(array $targets = []): array
+    {
+        if (empty($targets)) {
+            $targets = ['algaletech.com', 'spectraops.algaletech.com', 'prismedu.algaletech.com'];
+        }
+        $reports = [];
+        $probePaths = ['/.env', '/.git/HEAD', '/database/', '/ai-worker/index.js'];
+        $requiredHeaders = ['strict-transport-security', 'x-frame-options', 'x-content-type-options', 'content-security-policy'];
+
+        foreach ($targets as $rawDomain) {
+            $domain = preg_replace('#^https?://#i', '', trim((string)$rawDomain));
+            $domain = rtrim((string)$domain, '/');
+            if ($domain === '' || !preg_match('/^[a-z0-9.-]+$/i', $domain)) {
+                continue;
+            }
+
+            $base = "https://{$domain}";
+            $main = $this->httpProbe($base . '/');
+            $headers = $main['headers'];
+            $missingHeaders = [];
+            foreach ($requiredHeaders as $h) {
+                if (empty($headers[$h])) {
+                    $missingHeaders[] = $h;
+                }
+            }
+
+            $exposedPaths = [];
+            foreach ($probePaths as $p) {
+                $pRes = $this->httpProbe($base . $p, true);
+                if ($pRes['code'] >= 200 && $pRes['code'] < 300) {
+                    $exposedPaths[] = ['path' => $p, 'http_code' => $pRes['code']];
+                }
+            }
+
+            $findings = [];
+            if ($main['code'] === 0) {
+                $findings[] = 'HTTPS unreachable or TLS handshake failed';
+            }
+            if (!empty($missingHeaders)) {
+                $findings[] = 'Missing headers: ' . implode(', ', $missingHeaders);
+            }
+            if (!empty($headers['x-powered-by'])) {
+                $findings[] = 'X-Powered-By banner exposed: ' . $headers['x-powered-by'];
+            }
+            if (!empty($exposedPaths)) {
+                $findings[] = 'Sensitive paths returned 2xx: ' . implode(', ', array_column($exposedPaths, 'path'));
+            }
+
+            $reports[] = [
+                'domain'          => $domain,
+                'https_status'    => $main['code'],
+                'missing_headers' => $missingHeaders,
+                'x_powered_by'    => $headers['x-powered-by'] ?? null,
+                'exposed_paths'   => $exposedPaths,
+                'risk_level'      => !empty($exposedPaths) || $main['code'] === 0 ? 'high' : (!empty($missingHeaders) ? 'medium' : 'low'),
+                'findings'        => $findings,
+            ];
+        }
+
+        return ['ok' => true, 'audited_at' => gmdate('c'), 'reports' => $reports];
+    }
+
+    public function createScheduledWorkflow(array $args): array
+    {
+        $name = trim((string)($args['name'] ?? ''));
+        $prompt = trim((string)($args['instruction_prompt'] ?? ''));
+        if ($name === '' || $prompt === '') {
+            return ['ok' => false, 'error' => 'name and instruction_prompt are required.'];
+        }
+        $type = in_array(($args['schedule_type'] ?? 'daily'), ['hourly', 'daily', 'weekly', 'interval_hours'], true)
+            ? (string)$args['schedule_type'] : 'daily';
+        $runTime = preg_match('/^\d{2}:\d{2}$/', (string)($args['run_time_cat'] ?? '')) ? (string)$args['run_time_cat'] : '09:00';
+        $dow = isset($args['day_of_week']) ? max(0, min(6, (int)$args['day_of_week'])) : null;
+        $interval = isset($args['interval_hours']) ? max(1, (int)$args['interval_hours']) : null;
+        $reqAppr = isset($args['requires_approval']) ? (!empty($args['requires_approval']) ? 1 : 0) : 1;
+        $now = $this->nowExpr();
+
+        $this->pdo->prepare("
+            INSERT INTO ai_commander_workflows (name, instruction_prompt, schedule_type, run_time_cat, day_of_week, interval_hours, requires_approval, is_active, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, {$now})
+        ")->execute([substr($name, 0, 140), $prompt, $type, $runTime, $dow, $interval, $reqAppr]);
+
+        return [
+            'ok'            => true,
+            'workflow_id'   => (int)$this->pdo->lastInsertId(),
+            'name'          => $name,
+            'schedule_type' => $type,
+            'run_time_cat'  => $runTime,
+        ];
+    }
+
+    public function runNamedRoutine(array $args, int $sessionId = 0, int $userId = 1): array
+    {
+        $key = trim((string)($args['slug_or_phrase'] ?? ''));
+        if ($key === '') {
+            return ['ok' => false, 'error' => 'slug_or_phrase is required.'];
+        }
+
+        if (!empty($args['save_new'])) {
+            $slug = strtolower(trim((string)preg_replace('/[^a-z0-9-]+/i', '-', $key), '-'));
+            $title = trim((string)($args['title'] ?? $key));
+            $phrases = trim((string)($args['trigger_phrases'] ?? $key));
+            $steps = is_array($args['steps'] ?? null) ? $args['steps'] : [];
+            $stepsJson = json_encode($steps, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $now = $this->nowExpr();
+            if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+                $this->pdo->prepare("INSERT INTO ai_commander_routines (slug, title, trigger_phrases, steps_json, is_active, created_at) VALUES (?, ?, ?, ?, 1, {$now}) ON CONFLICT(slug) DO UPDATE SET title=excluded.title, trigger_phrases=excluded.trigger_phrases, steps_json=excluded.steps_json")
+                    ->execute([$slug, $title, $phrases, $stepsJson]);
+            } else {
+                $this->pdo->prepare("INSERT INTO ai_commander_routines (slug, title, trigger_phrases, steps_json, is_active, created_at) VALUES (?, ?, ?, ?, 1, {$now}) ON DUPLICATE KEY UPDATE title=VALUES(title), trigger_phrases=VALUES(trigger_phrases), steps_json=VALUES(steps_json)")
+                    ->execute([$slug, $title, $phrases, $stepsJson]);
+            }
+            return ['ok' => true, 'saved' => true, 'slug' => $slug, 'steps_count' => count($steps)];
+        }
+
+        $like = '%' . $key . '%';
+        $st = $this->pdo->prepare("SELECT * FROM ai_commander_routines WHERE is_active = 1 AND (slug = ? OR LOWER(title) LIKE LOWER(?) OR LOWER(trigger_phrases) LIKE LOWER(?)) LIMIT 1");
+        $st->execute([$key, $like, $like]);
+        $routine = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$routine) {
+            return ['ok' => false, 'error' => "Routine '{$key}' not found."];
+        }
+
+        $steps = json_decode((string)$routine['steps_json'], true) ?: [];
+        $results = [];
+        foreach ($steps as $step) {
+            $tName = (string)($step['tool'] ?? '');
+            $tArgs = is_array($step['args'] ?? null) ? $step['args'] : [];
+            if ($tName === '' || $tName === 'run_named_routine') {
+                continue;
+            }
+            $results[] = [
+                'tool'   => $tName,
+                'result' => $this->executeTool($tName, $tArgs, $sessionId, $userId),
+            ];
+        }
+
+        return ['ok' => true, 'routine' => $routine['title'], 'slug' => $routine['slug'], 'steps_executed' => count($results), 'results' => $results];
+    }
+
+    private function checkCorporateInbox(int $limit): array
+    {
+        $limit = max(1, min(25, $limit));
+        $host = trim((string)(getenv('IMAP_HOST') ?: ''));
+        $user = trim((string)(getenv('IMAP_USER') ?: 'info@algaletech.com'));
+        $pass = trim((string)(getenv('IMAP_PASS') ?: ''));
+        $port = (int)(getenv('IMAP_PORT') ?: 993);
+
+        if ($host === '' || $pass === '' || !function_exists('imap_open')) {
+            return [
+                'ok'         => false,
+                'configured' => false,
+                'account'    => $user,
+                'message'    => 'IMAP is not configured yet (set IMAP_HOST, IMAP_USER, IMAP_PASS in .env and ensure PHP imap extension is enabled).',
+            ];
+        }
+
+        $mailbox = "{{$host}:{$port}/imap/ssl}INBOX";
+        $mbox = @imap_open($mailbox, $user, $pass);
+        if (!$mbox) {
+            return ['ok' => false, 'error' => 'IMAP connection failed: ' . (string)imap_last_error()];
+        }
+
+        $uids = @imap_search($mbox, 'UNSEEN') ?: [];
+        rsort($uids);
+        $uids = array_slice($uids, 0, $limit);
+        $emails = [];
+        foreach ($uids as $num) {
+            $ov = @imap_fetch_overview($mbox, (string)$num, 0);
+            $item = $ov[0] ?? null;
+            $body = (string)@imap_fetchbody($mbox, $num, '1');
+            $emails[] = [
+                'msg_no'  => $num,
+                'from'    => $item ? (string)($item->from ?? '') : '',
+                'subject' => $item ? (string)($item->subject ?? '') : '',
+                'date'    => $item ? (string)($item->date ?? '') : '',
+                'snippet' => mb_substr(trim(strip_tags($body)), 0, 300),
+            ];
+        }
+        @imap_close($mbox);
+
+        return ['ok' => true, 'account' => $user, 'unread_count' => count($emails), 'emails' => $emails];
+    }
+
+    private function draftCorporateEmail(array $args): array
+    {
+        $to = trim((string)($args['to'] ?? ''));
+        $subject = trim((string)($args['subject'] ?? ''));
+        $body = trim((string)($args['body'] ?? ''));
+        if ($to === '' || $subject === '' || $body === '') {
+            return ['ok' => false, 'error' => 'to, subject, and body are required.'];
+        }
+        $agId = (int)($this->pdo->query("SELECT id FROM ai_agents WHERE slug = 'executive-commander' LIMIT 1")->fetchColumn() ?: 1);
+        $now = $this->nowExpr();
+        $this->pdo->prepare("
+            INSERT INTO ai_tasks (agent_id, trigger_source, input_payload, status, created_at, completed_at)
+            VALUES (?, 'manual', ?, 'awaiting_approval', {$now}, {$now})
+        ")->execute([$agId, json_encode(['to' => $to, 'subject' => $subject], JSON_UNESCAPED_UNICODE)]);
+        $taskId = (int)$this->pdo->lastInsertId();
+
+        $this->pdo->prepare("
+            INSERT INTO ai_approvals (task_id, agent_id, action_type, risk_level, recipient_info, subject_summary, draft_content, decision, created_at)
+            VALUES (?, ?, 'send_email', 'medium', ?, ?, ?, 'pending', {$now})
+        ")->execute([$taskId, $agId, substr($to, 0, 255), substr($subject, 0, 255), $body]);
+
+        return ['ok' => true, 'approval_id' => (int)$this->pdo->lastInsertId(), 'to' => $to, 'subject' => $subject, 'status' => 'pending_approval'];
+    }
+
+    private function callExternalConnector(array $args): array
+    {
+        $provider = trim((string)($args['provider'] ?? ''));
+        $action = trim((string)($args['action'] ?? ''));
+        $payload = is_array($args['payload'] ?? null) ? $args['payload'] : [];
+
+        $st = $this->pdo->prepare("SELECT * FROM ai_app_connections WHERE provider = ? LIMIT 1");
+        $st->execute([$provider]);
+        $conn = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$conn || empty($conn['is_enabled'])) {
+            return ['ok' => false, 'error' => "Connector '{$provider}' is not enabled in Connected Apps."];
+        }
+
+        $cfg = json_decode((string)($conn['config_json'] ?? '{}'), true) ?: [];
+        if ($provider === 'composio_bridge') {
+            $apiKey = trim((string)(getenv('COMPOSIO_API_KEY') ?: ''));
+            if ($apiKey === '') {
+                return ['ok' => false, 'error' => 'COMPOSIO_API_KEY is not configured in .env.'];
+            }
+            $base = rtrim((string)($cfg['base_url'] ?? 'https://backend.composio.dev/api/v2'), '/');
+            $entityId = trim((string)(getenv('COMPOSIO_ENTITY_ID') ?: ($cfg['entity_id'] ?? 'default')));
+            return $this->postJson("{$base}/actions/{$action}/execute", ['entityId' => $entityId, 'input' => $payload], ['X-API-Key: ' . $apiKey]);
+        }
+
+        if ($provider === 'wordpress_wpvibe') {
+            $hookUrl = trim((string)(getenv('WPVIBE_WEBHOOK_URL') ?: ($cfg['webhook_url'] ?? '')));
+            if ($hookUrl === '') {
+                return ['ok' => false, 'error' => 'WPVIBE_WEBHOOK_URL is not configured in .env or connection settings.'];
+            }
+            $secret = trim((string)(getenv('WPVIBE_WEBHOOK_SECRET') ?: ''));
+            $hdrs = $secret !== '' ? ['X-WPVibe-Secret: ' . $secret] : [];
+            return $this->postJson($hookUrl, ['action' => $action, 'payload' => $payload], $hdrs);
+        }
+
+        return ['ok' => false, 'error' => "Unsupported connector provider: {$provider}"];
+    }
+
+    private function httpProbe(string $url, bool $headOnly = false): array
+    {
+        if (!function_exists('curl_init')) {
+            return ['code' => 0, 'headers' => []];
+        }
+        $headers = [];
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_NOBODY         => $headOnly,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 6,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_HEADERFUNCTION => static function ($curl, $line) use (&$headers): int {
+                $parts = explode(':', $line, 2);
+                if (count($parts) === 2) {
+                    $headers[strtolower(trim($parts[0]))] = trim($parts[1]);
+                }
+                return strlen($line);
+            },
+        ]);
+        @curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        unset($ch);
+        return ['code' => $code, 'headers' => $headers];
+    }
+
+    private function postJson(string $url, array $body, array $extraHeaders = []): array
+    {
+        if (!function_exists('curl_init')) {
+            return ['ok' => false, 'error' => 'cURL extension unavailable.'];
+        }
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST           => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 15,
+            CURLOPT_HTTPHEADER     => array_merge(['Content-Type: application/json'], $extraHeaders),
+            CURLOPT_POSTFIELDS     => json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ]);
+        $raw = @curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        unset($ch);
+        return ['ok' => $code >= 200 && $code < 300, 'http_code' => $code, 'response' => json_decode((string)$raw, true) ?? (string)$raw];
     }
 
     private function fn(string $name, string $description, array $parameters): array

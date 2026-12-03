@@ -7,6 +7,7 @@ use PDO;
 use RuntimeException;
 
 require_once __DIR__ . '/AiDispatchService.php';
+require_once __DIR__ . '/MobileCommanderController.php';
 
 class AiWorkforceService
 {
@@ -554,6 +555,16 @@ class AiWorkforceService
                 VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', {$now})
             ")->execute([$taskId, $agentId, $actionType, $risk, substr($recipient, 0, 255), substr($subject, 0, 255), $draftBody]);
             $newApprovalId = (int)$this->pdo->lastInsertId();
+
+            MobileCommanderController::pushAlert(
+                $this->pdo,
+                $risk === 'high' ? 'critical' : 'warning',
+                'approval_required',
+                "Approval Required: {$subject}",
+                "{$task['slug']} ({$actionType}) awaiting sign-off.",
+                'approvals',
+                $newApprovalId
+            );
 
             if ($calendarIdToLink > 0) {
                 $this->pdo->prepare("UPDATE ai_content_calendar SET approval_id = ? WHERE id = ?")

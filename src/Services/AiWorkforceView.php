@@ -615,7 +615,7 @@ class AiWorkforceView
         return (string)ob_get_clean();
     }
 
-    public static function renderGrowth(array $calendar, array $leads, array $kpis, bool $isAdmin, string $csrfToken): string
+    public static function renderGrowth(array $calendar, array $leads, array $kpis, bool $isAdmin, string $csrfToken, array $socialAccounts = [], array $socialPosts = []): string
     {
         ob_start();
         $awaiting = (int)($kpis['awaiting_signoff'] ?? 0);
@@ -765,6 +765,139 @@ class AiWorkforceView
               </table>
             </div>
           </section>
+
+          <div class="cmd-grid" style="margin-top:16px;">
+            <section class="panel">
+              <div class="panel-head">
+                <h2>Outbound Social Posts Ledger</h2>
+                <div class="btn-row">
+                  <small><?= count($socialPosts) ?> posts</small>
+                  <?php if ($isAdmin): ?>
+                    <form method="post" action="dashboard.php?page=ai_growth" class="inline">
+                      <input type="hidden" name="action" value="ai_social_sync">
+                      <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                      <button type="submit" class="btn btn-sm">Sync Engagement</button>
+                    </form>
+                  <?php endif; ?>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Platform</th>
+                      <th scope="col">Caption</th>
+                      <th scope="col">Lang</th>
+                      <th scope="col">Engagement</th>
+                      <th scope="col">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <?php if (empty($socialPosts)): ?>
+                      <tr class="state-row"><td colspan="5"><strong>No social posts yet</strong>Publish or schedule a post to Facebook, Instagram, or LinkedIn.</td></tr>
+                    <?php else: ?>
+                      <?php foreach ($socialPosts as $sp):
+                        $spSt = (string)($sp['status'] ?? 'draft');
+                        $spPill = $spSt === 'published' ? 'pill-ok' : ($spSt === 'scheduled' ? 'pill-info' : ($spSt === 'failed' ? 'pill-crit' : 'pill-warn'));
+                      ?>
+                        <tr>
+                          <td><span class="tag"><?= so_e(ucfirst((string)$sp['platform'])) ?></span></td>
+                          <td>
+                            <div class="cell-main">
+                              <strong class="truncate" style="max-width:300px;"><?= so_e((string)$sp['caption']) ?></strong>
+                              <?php if (!empty($sp['external_post_url'])): ?>
+                                <a class="cell-sub mono" href="<?= so_e((string)$sp['external_post_url']) ?>" target="_blank" rel="noopener"><?= so_e((string)$sp['external_post_id']) ?></a>
+                              <?php elseif (!empty($sp['scheduled_for'])): ?>
+                                <span class="cell-sub mono">Scheduled: <?= so_e((string)$sp['scheduled_for']) ?> UTC</span>
+                              <?php endif; ?>
+                            </div>
+                          </td>
+                          <td><span class="tag mono"><?= so_e(strtoupper((string)$sp['language'])) ?></span></td>
+                          <td class="mono"><?= (int)($sp['likes_count'] ?? 0) ?> likes · <?= (int)($sp['comments_count'] ?? 0) ?> cmts</td>
+                          <td><span class="pill <?= $spPill ?>"><?= so_e(ucfirst($spSt)) ?></span></td>
+                        </tr>
+                      <?php endforeach; ?>
+                    <?php endif; ?>
+                  </tbody>
+                </table>
+              </div>
+              <?php if ($isAdmin && !empty($socialAccounts)): ?>
+                <div class="panel-body" style="border-top:1px solid var(--line);">
+                  <form method="post" action="dashboard.php?page=ai_growth" class="stack" style="gap:8px;">
+                    <input type="hidden" name="action" value="ai_social_publish">
+                    <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                    <div class="field-row">
+                      <select class="select" name="platform" aria-label="Social Platform">
+                        <option value="facebook">Facebook Page</option>
+                        <option value="instagram">Instagram Business</option>
+                        <option value="linkedin">LinkedIn Company</option>
+                      </select>
+                      <select class="select" name="language" aria-label="Post Language">
+                        <option value="bilingual">Bilingual (EN+AR)</option>
+                        <option value="en">English</option>
+                        <option value="ar">Arabic</option>
+                      </select>
+                    </div>
+                    <textarea class="textarea" name="caption" rows="2" placeholder="Write post caption (EN/AR)…" required></textarea>
+                    <div class="field-row">
+                      <input class="input" type="url" name="media_url" placeholder="Public HTTPS image URL (required for Instagram)">
+                      <input class="input mono" type="text" name="scheduled_for" placeholder="Optional schedule: YYYY-MM-DD HH:MM:SS">
+                    </div>
+                    <div class="btn-row">
+                      <button type="submit" name="publish_now" value="1" class="btn btn-sm btn-primary">Publish / Schedule Post</button>
+                    </div>
+                  </form>
+                </div>
+              <?php endif; ?>
+            </section>
+
+            <aside class="hf-side">
+              <section class="panel">
+                <div class="panel-head"><h2>Connected Social Channels</h2><small><?= count($socialAccounts) ?> channels</small></div>
+                <ul class="list">
+                  <?php if (empty($socialAccounts)): ?>
+                    <li><span class="dim">No social channels connected yet.</span></li>
+                  <?php else: ?>
+                    <?php foreach ($socialAccounts as $sa):
+                      $saOn = ($sa['status'] ?? '') === 'connected';
+                    ?>
+                      <li>
+                        <div class="list-main">
+                          <strong><span class="tag"><?= so_e(ucfirst((string)$sa['platform'])) ?></span> <?= so_e((string)$sa['account_name']) ?></strong>
+                          <span class="cell-sub mono"><?= so_e((string)$sa['account_external_id']) ?> · <?= so_e((string)$sa['status']) ?></span>
+                        </div>
+                        <?php if ($isAdmin && $saOn): ?>
+                          <form method="post" action="dashboard.php?page=ai_growth" class="inline">
+                            <input type="hidden" name="action" value="ai_social_disconnect">
+                            <input type="hidden" name="account_id" value="<?= (int)$sa['id'] ?>">
+                            <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                            <button type="submit" class="btn btn-sm btn-ghost">Disconnect</button>
+                          </form>
+                        <?php endif; ?>
+                      </li>
+                    <?php endforeach; ?>
+                  <?php endif; ?>
+                </ul>
+                <?php if ($isAdmin): ?>
+                  <div class="panel-body" style="border-top:1px solid var(--line);">
+                    <form method="post" action="dashboard.php?page=ai_growth" class="stack" style="gap:8px;">
+                      <input type="hidden" name="action" value="ai_social_connect">
+                      <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                      <select class="select" name="platform" aria-label="Platform">
+                        <option value="facebook">Facebook Page</option>
+                        <option value="instagram">Instagram Business</option>
+                        <option value="linkedin">LinkedIn Company</option>
+                      </select>
+                      <input class="input" type="text" name="account_name" placeholder="Account name e.g. Algale Tech Official" required>
+                      <input class="input mono" type="text" name="account_external_id" placeholder="Page / IG / Org URN ID" required>
+                      <input class="input mono" type="password" name="access_token" placeholder="Access Token (or sandbox_...)" required>
+                      <button type="submit" class="btn btn-sm">Connect Channel</button>
+                    </form>
+                  </div>
+                <?php endif; ?>
+              </section>
+            </aside>
+          </div>
         </div>
         <?php
         return (string)ob_get_clean();
@@ -913,7 +1046,7 @@ class AiWorkforceView
         return (string)ob_get_clean();
     }
 
-    public static function renderCommander(array $pulse, array $messages, array $memories, array $policies, int $sessionId, bool $isAdmin, string $csrfToken, ?array $pendingAction = null): string
+    public static function renderCommander(array $pulse, array $messages, array $memories, array $policies, int $sessionId, bool $isAdmin, string $csrfToken, ?array $pendingAction = null, array $cloudMeta = []): string
     {
         ob_start();
         $depOnline  = (int)($pulse['deployments_online'] ?? 0);
@@ -924,6 +1057,20 @@ class AiWorkforceView
         $openUsd    = (float)($pulse['open_usd'] ?? 0);
         $pendRcpt   = (int)($pulse['pending_receipts'] ?? 0);
         $memCount   = count($memories);
+        $activeBrain = (string)($cloudMeta['active_brain'] ?? 'openai/gpt-oss-120b');
+        $workerStat  = is_array($cloudMeta['worker_status'] ?? null) ? $cloudMeta['worker_status'] : [];
+        $lastRun     = $workerStat['last_run'] ?? null;
+        $queuedTasks = (int)($workerStat['queued_tasks'] ?? 0);
+        $workflows   = is_array($cloudMeta['workflows'] ?? null) ? $cloudMeta['workflows'] : [];
+        $routines    = is_array($cloudMeta['routines'] ?? null) ? $cloudMeta['routines'] : [];
+        $connections = is_array($cloudMeta['connections'] ?? null) ? $cloudMeta['connections'] : [];
+        $brainOptions = [
+            'openai/gpt-oss-120b'                         => 'Groq · GPT-OSS 120B',
+            'qwen/qwen3.8-27b'                            => 'Groq · Qwen 3.8 27B',
+            'openai/gpt-oss-20b'                          => 'Groq · GPT-OSS 20B',
+            'openrouter/google/gemma-4-27b-it:free'       => 'OpenRouter · Gemma 4 27B (Free)',
+            'openrouter/qwen/qwen-2.5-72b-instruct:free'  => 'OpenRouter · Qwen 2.5 72B (Free)',
+        ];
         ?>
         <section class="strip" aria-label="Executive Commander pulse">
           <div class="strip-item">
@@ -953,9 +1100,38 @@ class AiWorkforceView
             <!-- Left 70%: Executive Command Console -->
             <section class="panel">
               <div class="panel-head">
-                <h2>Executive Command Console <small class="mono" style="margin-left:6px;">#<?= (int)$sessionId ?></small></h2>
+                <div>
+                  <h2>Executive Command Console <small class="mono" style="margin-left:6px;">#<?= (int)$sessionId ?></small></h2>
+                  <div class="cell-sub" style="margin-top:2px;">
+                    <span class="pill <?= $lastRun ? 'pill-ok' : 'pill-dead' ?>"><?= $lastRun ? '24/7 Cloud Worker Active' : 'Cloud Worker Ready' ?></span>
+                    <span class="mono" style="margin-left:6px;"><?= $queuedTasks ?> queued</span>
+                    <?php if ($lastRun): ?>
+                      <span class="mono" style="margin-left:6px;">· last: <?= so_e((string)($lastRun['run_source'] ?? '')) ?> (<?= (int)($lastRun['tasks_completed'] ?? 0) ?> ok)</span>
+                    <?php endif; ?>
+                  </div>
+                </div>
                 <div class="btn-row">
+                  <?php if ($isAdmin): ?>
+                    <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                      <input type="hidden" name="action" value="ai_cmd_switch_brain">
+                      <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                      <select class="select" name="model" aria-label="Active Commander Brain" data-auto-submit>
+                        <?php foreach ($brainOptions as $mVal => $mLabel): ?>
+                          <option value="<?= so_e($mVal) ?>" <?= $activeBrain === $mVal ? 'selected' : '' ?>><?= so_e($mLabel) ?></option>
+                        <?php endforeach; ?>
+                        <?php if (!isset($brainOptions[$activeBrain])): ?>
+                          <option value="<?= so_e($activeBrain) ?>" selected><?= so_e($activeBrain) ?></option>
+                        <?php endif; ?>
+                      </select>
+                    </form>
+                    <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                      <input type="hidden" name="action" value="ai_cmd_run_worker">
+                      <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                      <button type="submit" class="btn btn-sm btn-primary">Run Cloud Tick Now</button>
+                    </form>
+                  <?php endif; ?>
                   <button type="button" class="btn btn-sm" id="cmd-tts-toggle" data-cmd-tts aria-pressed="false">Speak Reply: Off</button>
+                  <a href="dashboard.php?page=ai_mobile" class="btn btn-sm">Mobile App &amp; QR Pair</a>
                   <?php if ($isAdmin): ?>
                     <form method="post" action="dashboard.php?page=ai_commander" class="inline">
                       <input type="hidden" name="action" value="ai_cmd_new_session">
@@ -1023,11 +1199,19 @@ class AiWorkforceView
 
               <?php if ($isAdmin): ?>
                 <div class="cmd-compose">
-                  <div class="chips" aria-label="Quick commands">
+                  <div class="chips" aria-label="Quick commands and routines">
+                    <?php foreach ($routines as $rt): ?>
+                      <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                        <input type="hidden" name="action" value="ai_cmd_run_routine">
+                        <input type="hidden" name="session_id" value="<?= (int)$sessionId ?>">
+                        <input type="hidden" name="slug" value="<?= so_e((string)$rt['slug']) ?>">
+                        <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                        <button type="submit" class="chip"><?= so_e((string)$rt['title']) ?></button>
+                      </form>
+                    <?php endforeach; ?>
                     <button type="button" class="chip" data-cmd-preset="Run a System & Fleet Health Check across deployments, licenses, and open errors.">System &amp; Fleet Health Check</button>
                     <button type="button" class="chip" data-cmd-preset="Review Pending Approvals and summarize any high-risk items.">Review Pending Approvals</button>
                     <button type="button" class="chip" data-cmd-preset="Check Overdue Invoices & Bankak Sweep status.">Overdue Invoices &amp; Bankak Sweep</button>
-                    <button type="button" class="chip" data-cmd-preset="Draft a bilingual Client Quote via proposal-writer.">Draft Client Quote</button>
                   </div>
                   <form method="post" action="dashboard.php?page=ai_commander" id="cmd-form" class="cmd-compose-row">
                     <input type="hidden" name="action" value="ai_cmd_chat">
@@ -1088,6 +1272,71 @@ class AiWorkforceView
               </section>
 
               <section class="panel">
+                <div class="panel-head"><h2>24/7 Scheduled Workflows</h2><small><?= count($workflows) ?> saved</small></div>
+                <ul class="list">
+                  <?php if (empty($workflows)): ?>
+                    <li><span class="dim">No recurring workflows yet. Ask Commander to schedule one.</span></li>
+                  <?php else: ?>
+                    <?php foreach ($workflows as $wf):
+                      $wfOn = !empty($wf['is_active']);
+                    ?>
+                      <li>
+                        <div class="list-main">
+                          <strong><?= so_e((string)$wf['name']) ?> <span class="tag mono"><?= so_e((string)$wf['schedule_type']) ?> <?= so_e((string)($wf['run_time_cat'] ?? '')) ?></span></strong>
+                          <span class="cell-sub"><?= so_e(mb_substr((string)$wf['instruction_prompt'], 0, 90)) ?></span>
+                          <?php if (!empty($wf['last_run_at'])): ?>
+                            <span class="cell-sub mono">Last: <?= so_e((string)$wf['last_run_at']) ?></span>
+                          <?php endif; ?>
+                        </div>
+                        <?php if ($isAdmin): ?>
+                          <div class="btn-row">
+                            <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                              <input type="hidden" name="action" value="ai_cmd_toggle_workflow">
+                              <input type="hidden" name="workflow_id" value="<?= (int)$wf['id'] ?>">
+                              <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                              <button type="submit" class="btn btn-sm <?= $wfOn ? 'btn-primary' : 'btn-ghost' ?>"><?= $wfOn ? 'On' : 'Off' ?></button>
+                            </form>
+                            <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                              <input type="hidden" name="action" value="ai_cmd_del_workflow">
+                              <input type="hidden" name="workflow_id" value="<?= (int)$wf['id'] ?>">
+                              <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                              <button type="submit" class="btn btn-sm btn-ghost" aria-label="Delete workflow"><?= so_icon('x') ?></button>
+                            </form>
+                          </div>
+                        <?php endif; ?>
+                      </li>
+                    <?php endforeach; ?>
+                  <?php endif; ?>
+                </ul>
+              </section>
+
+              <section class="panel">
+                <div class="panel-head"><h2>Connected Apps &amp; Channels</h2><small><?= count($connections) ?> bridges</small></div>
+                <ul class="list">
+                  <?php foreach ($connections as $conn):
+                    $cOn = !empty($conn['is_enabled']);
+                  ?>
+                    <li>
+                      <div class="list-main">
+                        <strong><?= so_e((string)$conn['display_name']) ?></strong>
+                        <span class="cell-sub mono"><?= so_e((string)$conn['provider']) ?></span>
+                      </div>
+                      <?php if ($isAdmin): ?>
+                        <form method="post" action="dashboard.php?page=ai_commander" class="inline">
+                          <input type="hidden" name="action" value="ai_cmd_toggle_connection">
+                          <input type="hidden" name="provider" value="<?= so_e((string)$conn['provider']) ?>">
+                          <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                          <button type="submit" class="btn btn-sm <?= $cOn ? 'btn-primary' : 'btn-ghost' ?>"><?= $cOn ? 'Enabled' : 'Disabled' ?></button>
+                        </form>
+                      <?php else: ?>
+                        <span class="pill <?= $cOn ? 'pill-ok' : 'pill-dead' ?>"><?= $cOn ? 'Enabled' : 'Disabled' ?></span>
+                      <?php endif; ?>
+                    </li>
+                  <?php endforeach; ?>
+                </ul>
+              </section>
+
+              <section class="panel">
                 <div class="panel-head"><h2>Tool Autonomy Matrix</h2><small><?= count($policies) ?> tools</small></div>
                 <ul class="list">
                   <?php foreach ($policies as $pol):
@@ -1114,6 +1363,139 @@ class AiWorkforceView
               </section>
             </aside>
           </div>
+        </div>
+        <?php
+        return (string)ob_get_clean();
+    }
+
+    public static function renderMobileApp(array $devices, array $apkInfo, int $unreadAlerts, bool $isAdmin, string $csrfToken, ?array $pairResult = null): string
+    {
+        ob_start();
+        $activeCount = count(array_filter($devices, fn($d) => ($d['status'] ?? '') === 'active'));
+        $apkExists = !empty($apkInfo['exists']);
+        ?>
+        <section class="strip" aria-label="Mobile Commander summary">
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot <?= $activeCount > 0 ? 'dot-ok' : 'dot-dead' ?>"></span>Paired Devices</span>
+            <div class="strip-value is-info"><?= $activeCount ?> / <?= count($devices) ?></div>
+            <div class="strip-sub">Active Android bearers</div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot <?= $unreadAlerts > 0 ? 'dot-warn' : 'dot-ok' ?>"></span>Mobile Push Alerts</span>
+            <div class="strip-value <?= $unreadAlerts > 0 ? 'is-warn' : 'is-ok' ?>"><?= $unreadAlerts ?></div>
+            <div class="strip-sub">Queued for WorkManager poll</div>
+          </div>
+          <div class="strip-item">
+            <span class="strip-label"><span class="dot <?= $apkExists ? 'dot-ok' : 'dot-warn' ?>"></span>Android APK</span>
+            <div class="strip-value"><?= so_e((string)($apkInfo['version'] ?? 'v1.0.0')) ?></div>
+            <div class="strip-sub"><?= $apkExists ? so_e(number_format(((int)$apkInfo['size_bytes']) / 1048576, 2)) . ' MB ready' : 'Ready to build via Gradle' ?></div>
+          </div>
+        </section>
+
+        <div class="content">
+          <div class="cmd-grid">
+            <section class="panel">
+              <div class="panel-head"><h2>QR Code &amp; Deep-Link Pairing</h2><small>15-minute single-use token</small></div>
+              <div class="panel-body">
+                <?php if ($isAdmin): ?>
+                  <form method="post" action="dashboard.php?page=ai_mobile" class="cmd-compose-row" style="margin-bottom:16px;">
+                    <input type="hidden" name="action" value="ai_mob_pair_create">
+                    <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                    <label for="mob-dev-name" class="sr-only">Device Label</label>
+                    <input class="input" type="text" id="mob-dev-name" name="device_name" placeholder="Device label e.g. Ali Redmi Note 14 Pro" required>
+                    <button type="submit" class="btn btn-primary">Generate Pairing QR</button>
+                  </form>
+                <?php endif; ?>
+
+                <?php if ($pairResult): ?>
+                  <div class="alert alert-info" style="align-items:flex-start; gap:18px; flex-wrap:wrap;">
+                    <div style="background:#FFFFFF; padding:8px; border-radius:6px; line-height:0;">
+                      <?= $pairResult['qr_svg'] ?>
+                    </div>
+                    <div style="flex:1; min-width:240px;">
+                      <strong>Scan QR with SpectraOps Commander</strong>
+                      <div class="cell-sub" style="margin-top:4px;">Device: <span class="mono"><?= so_e((string)$pairResult['device_name']) ?></span> · Expires: <span class="mono"><?= so_e((string)$pairResult['expires_at']) ?> UTC</span></div>
+                      <div class="cell-sub" style="margin-top:6px;">Fallback Pairing Code: <strong class="mono"><?= so_e((string)$pairResult['pairing_code']) ?></strong></div>
+                      <div class="token-row" style="margin-top:10px;">
+                        <input type="text" class="input mono" id="mob-deep-link" readonly value="<?= so_e((string)$pairResult['deep_link']) ?>">
+                        <button type="button" class="btn btn-sm" data-copy="#mob-deep-link">Copy Link</button>
+                      </div>
+                    </div>
+                  </div>
+                <?php else: ?>
+                  <p class="dim">Generate a pairing QR code to connect a new Android phone via Bearer token (<span class="mono">spc_mob_...</span>). Tokens are SHA-256 hashed on disk and shown only once.</p>
+                <?php endif; ?>
+              </div>
+            </section>
+
+            <aside class="hf-side">
+              <section class="panel">
+                <div class="panel-head"><h2>Android APK Distribution</h2><small><?= so_e((string)($apkInfo['version'] ?? 'v1.0.0')) ?></small></div>
+                <div class="panel-body stack" style="gap:10px;">
+                  <?php if ($apkExists): ?>
+                    <div class="cell-sub">SHA-256: <span class="mono" style="word-break:break-all;"><?= so_e((string)($apkInfo['sha256'] ?? '')) ?></span></div>
+                    <a href="api/ai/mobile/download-apk" class="btn btn-primary">Download SpectraOps-Commander.apk</a>
+                  <?php else: ?>
+                    <div class="alert alert-warning">
+                      <div>
+                        <strong>APK Not Compiled Yet</strong>
+                        <div class="cell-sub" style="margin-top:4px;">Build the native Kotlin project in <span class="mono">android-commander/</span> to publish <span class="mono">storage/releases/SpectraOps-Commander.apk</span>.</div>
+                      </div>
+                    </div>
+                  <?php endif; ?>
+                  <div class="codeblock mono" style="font-size:12px;">cd android-commander &amp;&amp; .\gradlew assembleRelease</div>
+                </div>
+              </section>
+            </aside>
+          </div>
+
+          <section class="panel" style="margin-top:16px;">
+            <div class="panel-head"><h2>Paired Mobile Devices</h2><small><?= count($devices) ?> total</small></div>
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Device Name</th>
+                    <th scope="col">Token Prefix</th>
+                    <th scope="col">App Version</th>
+                    <th scope="col">Last Seen</th>
+                    <th scope="col">Last IP</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" class="col-actions"><span class="sr-only">Action</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <?php if (empty($devices)): ?>
+                    <tr><td colspan="7" class="dim">No mobile devices paired yet.</td></tr>
+                  <?php else: ?>
+                    <?php foreach ($devices as $d):
+                      $st = (string)($d['status'] ?? 'pending_pair');
+                      $pill = $st === 'active' ? 'pill-ok' : ($st === 'pending_pair' ? 'pill-warn' : 'pill-crit');
+                    ?>
+                      <tr>
+                        <td><strong><?= so_e((string)$d['device_name']) ?></strong></td>
+                        <td class="mono"><?= so_e((string)$d['token_prefix']) ?></td>
+                        <td class="mono"><?= so_e((string)($d['app_version'] ?: '—')) ?></td>
+                        <td class="mono"><?= so_e((string)($d['last_seen_at'] ?: 'Never')) ?></td>
+                        <td class="mono"><?= so_e((string)($d['last_ip'] ?: '—')) ?></td>
+                        <td><span class="pill <?= $pill ?>"><?= so_e($st) ?></span></td>
+                        <td class="col-actions">
+                          <?php if ($isAdmin && $st !== 'revoked'): ?>
+                            <form method="post" action="dashboard.php?page=ai_mobile" class="inline">
+                              <input type="hidden" name="action" value="ai_mob_revoke">
+                              <input type="hidden" name="device_id" value="<?= (int)$d['id'] ?>">
+                              <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                              <button type="submit" class="btn btn-sm btn-danger" data-confirm="Revoke mobile API access for <?= so_e((string)$d['device_name']) ?>?">Revoke Access</button>
+                            </form>
+                          <?php endif; ?>
+                        </td>
+                      </tr>
+                    <?php endforeach; ?>
+                  <?php endif; ?>
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
         <?php
         return (string)ob_get_clean();

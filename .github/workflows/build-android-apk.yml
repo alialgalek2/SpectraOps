@@ -1,0 +1,55 @@
+name: Build & Publish Android Commander APK
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'android-commander/**'
+      - '.github/workflows/build-android-apk.yml'
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Build SpectraOps-Commander.apk
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build Android APK
+        working-directory: android-commander
+        run: gradle assembleDebug
+
+      - name: Stage APK for release
+        run: |
+          mkdir -p storage/releases
+          cp android-commander/app/build/outputs/apk/debug/app-debug.apk storage/releases/SpectraOps-Commander.apk
+          sha256sum storage/releases/SpectraOps-Commander.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpectraOps-Commander-apk
+          path: storage/releases/SpectraOps-Commander.apk
+
+      - name: Deploy APK to cPanel
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.4
+        with:
+          server: ftp.algaletech.com
+          username: algalete@spectraops.algaletech.com
+          password: Alialgale2@
+          local-dir: storage/releases/
+          server-dir: ./storage/releases/
+          timeout: 600000
