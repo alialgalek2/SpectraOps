@@ -2196,6 +2196,8 @@ try {
         ")->fetchAll();
     }
 } catch (\Throwable $e) {}
+$errorLogs = $recentErrors;
+$tickets = $openTickets;
 
 // Collapsed single GROUP BY query for ticket statistics (M4)
 $openTicketsCount = 0;
@@ -2207,6 +2209,8 @@ try {
     $resolvedTicketsCount = (int)($ticketCounts['resolved'] ?? 0);
     $closedTicketsCount = (int)($ticketCounts['closed'] ?? 0);
 } catch (\Throwable $e) {}
+$errorLogs = $recentErrors;
+$tickets = $openTickets;
 
 // Users List
 $usersList = [];
@@ -2918,7 +2922,7 @@ if ($filterStatus !== 'all') {
             <li>
               <div class="list-main">
                 <strong class="truncate"><?= so_e($t['subject'] ?? 'Support Request') ?></strong>
-                <span class="cell-sub"><?= so_e($t['reference'] ?? '') ?> · <?= so_e($t['client_name'] ?? 'Client') ?></span>
+                <span class="cell-sub"><?= so_e($t['ticket_reference'] ?? $t['reference'] ?? '') ?> · <?= so_e($t['client_name'] ?? 'Client') ?></span>
               </div>
               <span class="pill <?= $prCls ?> pill-plain"><?= so_e($t['priority'] ?? 'medium') ?></span>
             </li>
@@ -3302,6 +3306,7 @@ if ($filterStatus !== 'all') {
         <?php foreach ($tickets as $t): 
           $st = strtolower((string)($t['status'] ?? 'open'));
           $pr = strtolower((string)($t['priority'] ?? 'medium'));
+          $tRef = (string)($t['ticket_reference'] ?? $t['reference'] ?? '');
           $prCls = ($pr === 'urgent' || $pr === 'critical') ? 'pill-crit' : (($pr === 'high') ? 'pill-warn' : 'pill-info');
           $stCls = $st === 'resolved' ? 'pill-ok' : ($st === 'closed' ? 'pill-dead' : ($st === 'in_progress' ? 'pill-warn' : 'pill-info'));
         ?>
@@ -3309,7 +3314,7 @@ if ($filterStatus !== 'all') {
             <td>
               <div class="cell-main">
                 <strong><?= so_e($t['subject'] ?? 'Ticket') ?></strong>
-                <span class="cell-sub"><?= so_e($t['reference'] ?? '') ?> · <?= so_e($t['category'] ?? 'general') ?></span>
+                <span class="cell-sub"><?= so_e($tRef) ?> · <?= so_e($t['category'] ?? 'general') ?></span>
               </div>
             </td>
             <td>
@@ -3324,10 +3329,10 @@ if ($filterStatus !== 'all') {
             <td class="col-actions">
               <div class="row-actions" style="opacity:1">
                 <?php if ($st === 'open' || $st === 'in_progress'): ?>
-                  <a class="btn btn-sm" href="?resolve_ticket=<?= urlencode((string)$t['reference']) ?>&status=resolved&page=tickets">Resolve</a>
-                  <a class="btn btn-sm btn-ghost" href="?resolve_ticket=<?= urlencode((string)$t['reference']) ?>&status=closed&page=tickets">Close</a>
+                  <a class="btn btn-sm" href="?resolve_ticket=<?= urlencode($tRef) ?>&status=resolved&page=tickets">Resolve</a>
+                  <a class="btn btn-sm btn-ghost" href="?resolve_ticket=<?= urlencode($tRef) ?>&status=closed&page=tickets">Close</a>
                 <?php else: ?>
-                  <a class="btn btn-sm btn-ghost" href="?resolve_ticket=<?= urlencode((string)$t['reference']) ?>&status=open&page=tickets">Reopen</a>
+                  <a class="btn btn-sm btn-ghost" href="?resolve_ticket=<?= urlencode($tRef) ?>&status=open&page=tickets">Reopen</a>
                 <?php endif; ?>
               </div>
             </td>
