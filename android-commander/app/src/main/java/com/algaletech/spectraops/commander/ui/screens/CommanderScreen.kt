@@ -3,7 +3,9 @@ package com.algaletech.spectraops.commander.ui.screens
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -25,6 +27,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -65,6 +69,7 @@ fun CommanderScreen(
     var speakReply by remember { mutableStateOf(false) }
     var activeBrain by remember { mutableStateOf(store.activeBrain) }
     var brainMenu by remember { mutableStateOf(false) }
+    var attachedFile by remember { mutableStateOf<Pair<String, Uri>?>(null) }
     val messages = remember { mutableStateListOf<UiMsg>() }
     val lastTools = messages.lastOrNull { !it.isUser && it.tools.isNotEmpty() }?.tools ?: emptyList()
 
@@ -87,13 +92,26 @@ fun CommanderScreen(
 
     fun sendCommand(text: String) {
         val msg = text.trim()
-        if (msg.isEmpty() || busy) return
-        messages.add(UiMsg(isUser = true, text = msg))
+        val pendingDoc = attachedFile
+        if ((msg.isEmpty() && pendingDoc == null) || busy) return
+        val displayMsg = if (pendingDoc != null) {
+            "[Attached: ${pendingDoc.first}] ${msg.ifBlank { "Learn these rules into Active Memory Bank." }}"
+        } else msg
+        messages.add(UiMsg(isUser = true, text = displayMsg))
         input = ""
+        attachedFile = null
         scope.launch {
             busy = true
             try {
-                val res = api.chat(msg, sessionId)
+                val res = if (pendingDoc != null) {
+                    val uri = pendingDoc.second
+                    val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("Cannot read selected file.")
+                    api.uploadDocumentAndLearn(pendingDoc.first, mime, bytes, msg, sessionId)
+                } else {
+                    api.chat(msg, sessionId)
+                }
                 sessionId = res.sessionId
                 messages.add(
                     UiMsg(
@@ -124,6 +142,15 @@ fun CommanderScreen(
     }
 
     val audioPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val docPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            var name = "document"
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) name = c.getString(0) ?: name
+            }
+            attachedFile = name to uri
+        }
+    }
 
     fun startVoiceInput() {
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -157,6 +184,7 @@ fun CommanderScreen(
     }
 
     val brains = listOf(
+        "auto" to "Auto (Smart Router)",
         "openai/gpt-oss-120b" to "GPT-OSS 120B",
         "qwen/qwen3.8-27b" to "Qwen 3.8 27B",
         "openai/gpt-oss-20b" to "GPT-OSS 20B",
@@ -290,15 +318,38 @@ fun CommanderScreen(
             ).value
         } else 1.0f
 
+        if (attachedFile != null) {
+            InputChip(
+                selected = true,
+                onClick = { attachedFile = null },
+                label = { Text("Attached: ${attachedFile!!.first}") },
+                trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp)) },
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            IconButton(
+                onClick = {
+                    docPickerLauncher.launch(arrayOf(
+                        "application/pdf",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        "text/plain",
+                        "text/markdown",
+                        "text/csv",
+                        "application/json"
+                    ))
+                }
+            ) {
+                Icon(Icons.Default.AttachFile, contentDescription = "Attach Document", tint = SpectraColors.Cyan)
+            }
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
-                placeholder = { Text(if (isListening) "Listening (EN/AR)…" else "Ask Friday in EN or AR…") },
+                placeholder = { Text(if (isListening) "Listening (EN/AR)…" else "Ask Friday or attach doc…") },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -312,7 +363,7 @@ fun CommanderScreen(
                     tint = if (isListening) SpectraColors.Rose else SpectraColors.Cyan
                 )
             }
-            FilledIconButton(onClick = { sendCommand(input) }, enabled = !busy && input.isNotBlank()) {
+            FilledIconButton(onClick = { sendCommand(input) }, enabled = !busy && (input.isNotBlank() || attachedFile != null)) {
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
             }
         }

@@ -98,6 +98,7 @@ class CommanderFileService
             'file_size_bytes'   => $size,
             'sha256_hash'       => $sha256,
             'extracted_summary' => $summary,
+            'extracted_preview' => $preview,
             'status'            => 'uploaded',
         ];
     }
@@ -264,10 +265,22 @@ class CommanderFileService
             }
         }
         if ($ext === 'pdf') {
-            $raw = (string)@file_get_contents($absPath, false, null, 0, 32768);
-            preg_match_all('/\(([^\)]{3,120})\)/', $raw, $m);
-            $txt = trim(implode(' ', $m[1] ?? []));
-            return ["PDF document ({$size} bytes)", mb_substr($txt, 0, 4000)];
+            $txt = '';
+            if (function_exists('shell_exec')) {
+                $out = @shell_exec('pdftotext ' . escapeshellarg($absPath) . ' - 2>/dev/null');
+                if (is_string($out) && trim($out) !== '') {
+                    $txt = trim($out);
+                }
+            }
+            if ($txt === '') {
+                $raw = (string)@file_get_contents($absPath, false, null, 0, 65536);
+                preg_match_all('/\(([^\)]{3,200})\)/', $raw, $m);
+                $txt = trim(implode(' ', $m[1] ?? []));
+            }
+            $summary = $txt !== ''
+                ? "PDF document ({$size} bytes)"
+                : "PDF document ({$size} bytes) — no extractable text (possibly scanned image PDF)";
+            return [$summary, mb_substr($txt, 0, 4000)];
         }
         return ["Binary/{$ext} asset: {$origName} ({$size} bytes)", ''];
     }

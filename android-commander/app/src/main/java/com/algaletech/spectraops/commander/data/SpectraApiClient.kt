@@ -3,6 +3,7 @@ package com.algaletech.spectraops.commander.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -151,6 +152,48 @@ class SpectraApiClient(private val store: TokenStore) {
         val res = request("POST", "brain", JSONObject().apply { put("model", model) })
         store.activeBrain = model
         return res
+    }
+
+    suspend fun uploadDocumentAndLearn(
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+        instruction: String = "",
+        sessionId: Int = 0
+    ): ChatReply = withContext(Dispatchers.IO) {
+        val base = store.hostUrl.trimEnd('/')
+        val url = "$base/api/mobile/files/upload"
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("folder", "knowledge")
+            .addFormDataPart("learn", "1")
+            .addFormDataPart("instruction", instruction)
+            .addFormDataPart("session_id", sessionId.toString())
+            .addFormDataPart("file", fileName, bytes.toRequestBody(mimeType.toMediaType()))
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer ${store.bearerToken}")
+            .post(body)
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            val obj = runCatching { JSONObject(raw) }.getOrNull()
+                ?: throw IllegalStateException("Invalid JSON (HTTP ${resp.code})")
+            if (!resp.isSuccessful || obj.optString("status") == "error") {
+                throw IllegalStateException(obj.optString("message", "HTTP ${resp.code}"))
+            }
+            val data = obj.optJSONObject("data") ?: JSONObject()
+            ChatReply(
+                sessionId = data.optInt("session_id", sessionId),
+                reply = data.optString("reply", "Document uploaded and learned."),
+                speechText = data.optString("speech_text", data.optString("reply", "")),
+                tools = listOf("save_persistent_memory"),
+                pendingTool = null,
+                pendingArgsJson = null,
+                pendingSummary = null
+            )
+        }
     }
 
     suspend fun runRoutine(slug: String): JSONObject =

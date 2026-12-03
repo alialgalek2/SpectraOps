@@ -1272,12 +1272,18 @@ class AiWorkforceView
                     <button type="button" class="chip" data-cmd-preset="Review Pending Approvals and summarize any high-risk items.">Review Pending Approvals</button>
                     <button type="button" class="chip" data-cmd-preset="Check Overdue Invoices & Bankak Sweep status.">Overdue Invoices &amp; Bankak Sweep</button>
                   </div>
-                  <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" id="cmd-form" class="cmd-compose-row">
+                  <div id="cmd-file-chip" class="btn-row" hidden style="margin-bottom:6px;">
+                    <span class="pill pill-info mono" id="cmd-file-name"></span>
+                    <button type="button" class="btn btn-sm btn-ghost" data-cmd-file-clear aria-label="Remove attachment">Remove</button>
+                  </div>
+                  <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" id="cmd-form" class="cmd-compose-row" enctype="multipart/form-data">
                     <input type="hidden" name="action" value="ai_cmd_chat">
                     <input type="hidden" name="session_id" value="<?= (int)$sessionId ?>">
                     <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                    <input type="file" id="cmd-file-input" name="chat_file" accept=".pdf,.docx,.txt,.md,.csv,.json" hidden>
+                    <button type="button" class="btn btn-icon" id="cmd-attach-btn" data-cmd-attach title="Attach rule document (PDF, DOCX, TXT, MD, CSV, JSON)" aria-label="Attach document"><?= so_icon('plus') ?></button>
                     <label for="cmd-input" class="sr-only">Command</label>
-                    <input class="input" type="text" id="cmd-input" name="message" placeholder="Ask Friday in English or Arabic…" required autocomplete="off">
+                    <input class="input" type="text" id="cmd-input" name="message" placeholder="Ask Friday or attach a document to learn…" autocomplete="off">
                     <button type="button" class="btn btn-icon" id="cmd-mic-btn" data-cmd-mic title="Voice input" aria-label="Voice input"><?= so_icon('activity') ?></button>
                     <button type="submit" class="btn btn-primary">Send</button>
                   </form>

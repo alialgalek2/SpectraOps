@@ -85,7 +85,10 @@ try {
 
     if ($route === 'files/upload' && $method === 'POST') {
         $folder = (string)($_POST['folder'] ?? 'inbox');
-        $res = $ctrl->uploadFile($_FILES['file'] ?? [], $folder);
+        $learn = !empty($_POST['learn']);
+        $inst = (string)($_POST['instruction'] ?? $_POST['message'] ?? '');
+        $sid = (int)($_POST['session_id'] ?? 0);
+        $res = $ctrl->uploadFile($_FILES['file'] ?? [], $folder, $learn, $inst, $sid);
         http_response_code(201);
         echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         exit;

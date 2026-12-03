@@ -1509,7 +1509,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
         } elseif ($aiAction === 'ai_cmd_chat') {
             $cmdSvc = new ExecutiveCommanderService($pdo);
             $sid = (int)($_POST['session_id'] ?? 0) ?: $cmdSvc->getOrCreateActiveSession('web_console');
-            $res = $cmdSvc->chat($sid, (string)($_POST['message'] ?? ''), $uid);
+            $msgText = trim((string)($_POST['message'] ?? ''));
+            if (!empty($_FILES['chat_file']['tmp_name']) && is_uploaded_file($_FILES['chat_file']['tmp_name'])) {
+                $fileSvc = new CommanderFileService($pdo);
+                $fileRec = $fileSvc->uploadAndIndexFile($_FILES['chat_file'], 'knowledge');
+                $res = $cmdSvc->ingestDocumentToMemory($sid, $fileRec, $msgText, $uid);
+            } else {
+                $res = $cmdSvc->chat($sid, $msgText, $uid);
+            }
             if (!empty($res['pending_action'])) {
                 $_SESSION['cmd_pending_action'] = $res['pending_action'];
             } else {

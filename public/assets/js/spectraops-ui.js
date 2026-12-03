@@ -358,6 +358,22 @@
       if (SO.speakBritish) SO.speakBritish('Good day. Friday online. SpectraOps systems and cloud worker are ready.');
       return;
     }
+    var attachBtn = t.closest('[data-cmd-attach]');
+    if (attachBtn) {
+      e.preventDefault();
+      var fi = document.getElementById('cmd-file-input');
+      if (fi) fi.click();
+      return;
+    }
+    var clearFileBtn = t.closest('[data-cmd-file-clear]');
+    if (clearFileBtn) {
+      e.preventDefault();
+      var fi2 = document.getElementById('cmd-file-input');
+      var chip = document.getElementById('cmd-file-chip');
+      if (fi2) fi2.value = '';
+      if (chip) chip.hidden = true;
+      return;
+    }
     var micBtn = t.closest('[data-cmd-mic]');
     if (micBtn) {
       e.preventDefault();
@@ -497,7 +513,24 @@
   /* POST forms: show a busy state on the submit button (no double submits). */
   document.addEventListener('submit', function (e) {
     var f = e.target;
-    if (!f || (f.method || '').toLowerCase() !== 'post' || f.hasAttribute('data-no-busy')) return;
+    if (!f || (f.method || '').toLowerCase() !== 'post') return;
+    if (f.id === 'cmd-form') {
+      var ci = document.getElementById('cmd-input');
+      var cf = document.getElementById('cmd-file-input');
+      var hasMsg = ci && ci.value.trim().length > 0;
+      var hasFile = cf && cf.files && cf.files.length > 0;
+      if (!hasMsg && !hasFile) {
+        e.preventDefault();
+        if (ci) ci.focus();
+        return;
+      }
+      try {
+        if (localStorage.getItem('so_cmd_tts') === '1') {
+          sessionStorage.setItem('so_cmd_pending_tts', '1');
+        }
+      } catch (_) {}
+    }
+    if (f.hasAttribute('data-no-busy')) return;
     var b = f.querySelector('button[type=submit], button:not([type])');
     if (b) b.setAttribute('aria-busy', 'true');
   });
@@ -550,6 +583,17 @@
 
   document.addEventListener('change', function (e) {
     var el = e.target;
+    if (el && el.id === 'cmd-file-input') {
+      var chip = document.getElementById('cmd-file-chip');
+      var nameEl = document.getElementById('cmd-file-name');
+      if (el.files && el.files.length > 0 && chip && nameEl) {
+        nameEl.textContent = el.files[0].name;
+        chip.hidden = false;
+      } else if (chip) {
+        chip.hidden = true;
+      }
+      return;
+    }
     if (el && el.hasAttribute('data-cmd-voice-select')) {
       try { localStorage.setItem('so_cmd_voice', el.value || ''); } catch (_) {}
       return;
@@ -566,6 +610,27 @@
     if (window.speechSynthesis && typeof window.speechSynthesis.onvoiceschanged !== 'undefined') {
       window.speechSynthesis.onvoiceschanged = SO.populateBritishVoices;
     }
+    try {
+      var cvBtn = document.getElementById('cmd-cloud-voice-toggle');
+      if (cvBtn && localStorage.getItem('so_cmd_cloud_voice') === '1') {
+        cvBtn.setAttribute('aria-pressed', 'true');
+        cvBtn.textContent = 'Cloud Voice: On';
+      }
+      var ttsEl = document.getElementById('cmd-tts-toggle');
+      var ttsOn = localStorage.getItem('so_cmd_tts') === '1';
+      if (ttsEl && ttsOn) {
+        ttsEl.setAttribute('aria-pressed', 'true');
+        ttsEl.textContent = 'Speak Reply: On';
+      }
+      if (ttsOn && sessionStorage.getItem('so_cmd_pending_tts') === '1') {
+        sessionStorage.removeItem('so_cmd_pending_tts');
+        var replies = document.querySelectorAll('[data-spoken-reply]');
+        var lastReply = replies.length ? replies[replies.length - 1].getAttribute('data-spoken-reply') : '';
+        if (lastReply && SO.speakBritish) {
+          setTimeout(function () { SO.speakBritish(lastReply); }, 150);
+        }
+      }
+    } catch (_) {}
     try {
       var savedGrps = JSON.parse(localStorage.getItem('so_rail_groups') || '{}');
       Object.keys(savedGrps).forEach(function (gid) {

@@ -557,10 +557,15 @@ try {
         exit;
     }
 
-    if ($route === 'commander/files/upload' && $method === 'POST') {
+    if (($route === 'commander/files/upload' || $route === 'commander/upload') && $method === 'POST') {
         $files = new CommanderFileService($pdo);
         $folder = (string)($_POST['folder'] ?? 'inbox');
-        $res = $files->uploadAndIndexFile($_FILES['file'] ?? [], $folder);
+        $res = $files->uploadAndIndexFile($_FILES['file'] ?? ($_FILES['chat_file'] ?? []), $folder);
+        if (!empty($_POST['learn']) || $route === 'commander/upload') {
+            $sid = (int)($_POST['session_id'] ?? 0) ?: $cmdService->getOrCreateActiveSession('web_console');
+            $inst = (string)($_POST['instruction'] ?? $_POST['message'] ?? '');
+            $res['learning'] = $cmdService->ingestDocumentToMemory($sid, $res, $inst, $userId);
+        }
         http_response_code(201);
         echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         exit;

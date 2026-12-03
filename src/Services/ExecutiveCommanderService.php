@@ -180,6 +180,57 @@ class ExecutiveCommanderService
         ];
     }
 
+    public function ingestDocumentToMemory(int $sessionId, array $fileRec, string $instruction = '', int $userId = 1): array
+    {
+        $origName = (string)($fileRec['original_name'] ?? 'document');
+        $preview = trim((string)($fileRec['extracted_preview'] ?? ''));
+        $inst = trim($instruction) !== '' ? trim($instruction) : 'Extract and store the key business rules, SOPs, and facts into the Active Memory Bank.';
+
+        if ($preview === '') {
+            $msg = "Uploaded `{$origName}` (#" . (int)($fileRec['file_id'] ?? 0) . "), but no readable text could be extracted (for example, it may be a scanned image PDF).";
+            $this->appendMessage($sessionId, 'user', "[Attached: {$origName}] {$inst}");
+            $this->appendMessage($sessionId, 'assistant', $msg);
+            return [
+                'session_id'     => $sessionId,
+                'reply'          => $msg,
+                'spoken_reply'   => CloudVoiceService::toSpokenText($msg),
+                'tool_trace'     => [],
+                'pending_action' => null,
+                'tokens_used'    => 0,
+                'learned_key'    => null,
+            ];
+        }
+
+        $safeSlug = strtolower(trim((string)preg_replace('/[^a-z0-9]+/i', '_', pathinfo($origName, PATHINFO_FILENAME)), '_'));
+        $entityKey = 'doc_' . substr($safeSlug ?: 'upload', 0, 40);
+        $prompt = "The user attached document `{$origName}` (file_id #" . (int)($fileRec['file_id'] ?? 0) . ").\n"
+            . "Instruction: {$inst}\n"
+            . "Distill the key business rules, SOPs, pricing, or facts from the excerpt below, save them into Active Memory Bank using `save_persistent_memory` (entity_key `{$entityKey}`, include source `{$origName}`), and reply concisely confirming what rules were learned:\n\n"
+            . mb_substr($preview, 0, 3500);
+
+        $res = $this->chat($sessionId, $prompt, $userId);
+        $savedViaTool = false;
+        foreach ($res['tool_trace'] ?? [] as $tc) {
+            if (($tc['tool'] ?? '') === 'save_persistent_memory' && ($tc['status'] ?? '') === 'ok') {
+                $savedViaTool = true;
+                break;
+            }
+        }
+        if (!$savedViaTool) {
+            $summary = "Source: {$origName} — " . mb_substr(preg_replace('/\s+/', ' ', $preview), 0, 420);
+            $this->registry->savePersistentMemory([
+                'scope'      => 'executive_directive',
+                'category'   => 'operations_rules',
+                'entity_key' => $entityKey,
+                'summary'    => $summary,
+                'importance' => 8,
+            ], $sessionId);
+            $res['tool_trace'][] = ['tool' => 'save_persistent_memory', 'status' => 'ok', 'args' => ['entity_key' => $entityKey]];
+        }
+        $res['learned_key'] = $entityKey;
+        return $res;
+    }
+
     public function confirmPendingAction(int $sessionId, string $toolName, array $args, int $userId = 1): array
     {
         $policy = $this->registry->getPolicy($toolName);
@@ -308,6 +359,7 @@ class ExecutiveCommanderService
             "You are **Friday**, the executive AI assistant and operational orchestrator of **SpectraOps** for Ali Motasim Algale (General Manager, Algale Tech Trading, Port Sudan, Red Sea, Sudan).",
             "You govern SpectraOps (fleet deployments, licenses, OTA releases, AI Hotfix, 17 AI Workforce agents, Finance & Bankak/Fawry/OCash ledger, Growth, Social, and Delivery).",
             "Respond with calm, concise, executive clarity in the user's language (English or Arabic), grounded strictly in tool outputs and Active Memory Bank rules.",
+            "You ARE voice-enabled via SpectraOps's natural British English (en-GB) TTS audio channel on both the web HUD and the Android Commander app. NEVER claim to be a text-only assistant or unable to play or test audio. When asked for a sound check, voice check, or audio test, reply concisely in character (e.g., 'Audio check confirmed, Ali. Friday's British English voice channel is online and clear.').",
             "When the user says 'Friday, remember that...' or teaches/corrects a business rule, immediately call save_persistent_memory or update_persistent_memory and confirm what was learned.",
             "Never fabricate numbers or IDs. Call read tools before answering status questions.",
             "",

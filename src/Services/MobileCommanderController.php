@@ -187,10 +187,20 @@ class MobileCommanderController
         return $voice->transcribeAudioFile($tmp, $mime, $language, $sessionId, 'android_app');
     }
 
-    public function uploadFile(array $file, string $folder = 'inbox'): array
+    public function uploadFile(array $file, string $folder = 'inbox', bool $learn = false, string $instruction = '', int $sessionId = 0): array
     {
         $files = new CommanderFileService($this->pdo);
-        return $files->uploadAndIndexFile($file, $folder);
+        $res = $files->uploadAndIndexFile($file, $folder);
+        if ($learn) {
+            $cmd = new ExecutiveCommanderService($this->pdo, $this->llmTransport);
+            $sid = $sessionId > 0 ? $sessionId : $cmd->getOrCreateActiveSession('web_console');
+            $learnRes = $cmd->ingestDocumentToMemory($sid, $res, $instruction, 1);
+            $res['learning'] = $learnRes;
+            $res['session_id'] = $learnRes['session_id'] ?? $sid;
+            $res['reply'] = $learnRes['reply'] ?? '';
+            $res['speech_text'] = $learnRes['spoken_reply'] ?? '';
+        }
+        return $res;
     }
 
     public function getCapabilities(): array

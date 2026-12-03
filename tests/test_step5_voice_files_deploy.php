@@ -87,11 +87,39 @@ assertS5(!empty($listed['ok']) && count($listed['files']) === 2, 'list_uploaded_
 $expTool = $reg->executeTool('export_transformed_file', ['filename' => 'notes.md', 'content' => '# Notes', 'folder' => 'reports']);
 assertS5(!empty($expTool['ok']), 'export_transformed_file tool executed via CommanderToolRegistry');
 
-// 5. Render Commander UI cleanly with Cloud Voice & Files Vault
+// 5. Render Commander UI cleanly with Cloud Voice, Chat Attachment & Files Vault
 $html = AiWorkforceView::renderCommander(['deployments_online' => 1, 'deployments_total' => 1], [], [], [], 1, true, 'csrf_tok', null, [
     'files' => $fSvc->listFiles(10),
 ]);
-assertS5(str_contains($html, 'Cloud Voice:') && str_contains($html, 'Cloud Files &amp; Rearranged Vault') && !preg_match('/\son[a-z]+\s*=/i', $html), 'renderCommander renders Cloud Voice & Files Vault with zero inline handlers');
+assertS5(
+    str_contains($html, 'Cloud Voice:')
+    && str_contains($html, 'cmd-file-input')
+    && str_contains($html, 'data-cmd-attach')
+    && str_contains($html, 'Cloud Files &amp; Rearranged Vault')
+    && !preg_match('/\son[a-z]+\s*=/i', $html),
+    'renderCommander renders Cloud Voice, Chat Attachment & Files Vault with zero inline handlers'
+);
+
+// 6. Direct chat document learning into Active Memory Bank + Voice-enabled prompt check
+require_once dirname(__DIR__) . '/src/Services/ExecutiveCommanderService.php';
+$capturedSys = '';
+$mockCmd = new FleetHub\Services\ExecutiveCommanderService($pdo, function ($msgs, $tools, $model) use (&$capturedSys) {
+    $capturedSys = (string)($msgs[0]['content'] ?? '');
+    return ['model' => $model, 'usage' => ['prompt_tokens' => 20, 'completion_tokens' => 10], 'choices' => [['message' => ['role' => 'assistant', 'content' => 'Learned pricing rule from doc.']]]];
+});
+$ruleTxt = tempnam(sys_get_temp_dir(), 'so_rule_');
+file_put_contents($ruleTxt, "VendPulse POS annual license is 450 USD.");
+$upRule = $fSvc->uploadAndIndexFile(['name' => 'pricing_rules.txt', 'tmp_name' => $ruleTxt, 'type' => 'text/plain'], 'knowledge');
+@unlink($ruleTxt);
+$sid = $mockCmd->getOrCreateActiveSession('web_console');
+$learnRes = $mockCmd->ingestDocumentToMemory($sid, $upRule, 'Learn these pricing rules', 1);
+$memRow = $pdo->query("SELECT summary FROM ai_persistent_memory WHERE entity_key = 'doc_pricing_rules' LIMIT 1")->fetchColumn();
+assertS5(
+    str_contains($capturedSys, 'voice-enabled')
+    && str_contains((string)$memRow, 'pricing_rules.txt')
+    && ($learnRes['learned_key'] ?? '') === 'doc_pricing_rules',
+    'ingestDocumentToMemory saves extracted rules into ai_persistent_memory and prompt is voice-enabled'
+);
 
 // Cleanup temp storage
 foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmpStorage, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $item) {
