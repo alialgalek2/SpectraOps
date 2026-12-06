@@ -991,11 +991,12 @@ class CommanderToolRegistry
         }
         $headers = [];
         $ch = curl_init($url);
-        curl_setopt_array($ch, [
+        $opts = [
             CURLOPT_NOBODY         => $headOnly,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT        => 6,
-            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_TIMEOUT        => 8,
+            CURLOPT_FOLLOWLOCATION => !$headOnly,
+            CURLOPT_MAXREDIRS      => 3,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_HEADERFUNCTION => static function ($curl, $line) use (&$headers): int {
                 $parts = explode(':', $line, 2);
@@ -1004,7 +1005,16 @@ class CommanderToolRegistry
                 }
                 return strlen($line);
             },
-        ]);
+        ];
+        if (!ini_get('curl.cainfo')) {
+            foreach (['C:\\xampp\\apache\\bin\\curl-ca-bundle.crt', 'C:\\xampp\\php\\extras\\ssl\\cacert.pem', '/etc/ssl/certs/ca-certificates.crt'] as $ca) {
+                if (is_file($ca)) {
+                    $opts[CURLOPT_CAINFO] = $ca;
+                    break;
+                }
+            }
+        }
+        curl_setopt_array($ch, $opts);
         @curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         unset($ch);

@@ -1,0 +1,37 @@
+# SpectraOps Subdomain Root Configuration
+DirectoryIndex index.php
+Options -MultiViews
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{HTTP:Authorization} ^(.*)
+    RewriteRule .* - [e=HTTP_AUTHORIZATION:%1]
+
+    # Route /api/* and /portal/* cleanly into public/ when docroot is project root
+    RewriteRule ^api/v1/handshake/?$ public/api/v1/handshake.php [L,QSA]
+    RewriteRule ^api/v1/heartbeat/?$ public/api/v1/heartbeat.php [L,QSA]
+    RewriteRule ^api/v1/orders/provision/?$ public/api/v1/orders/provision.php [L,QSA]
+    RewriteRule ^api/deployments/([0-9]+)/download-bundle/?$ public/api/v1/fleet.php?action=download_bundle&id=$1 [L,QSA]
+    RewriteRule ^api/(.*)$ public/api/$1 [L,QSA]
+    RewriteRule ^portal/?$ public/portal/download.php [L,QSA]
+    RewriteRule ^portal/(.*)$ public/portal/$1 [L,QSA]
+</IfModule>
+
+<IfModule mod_setenvif.c>
+    SetEnvIfNoCase ^Authorization$ "(.+)" HTTP_AUTHORIZATION=$1
+</IfModule>
+
+# Security Headers
+<IfModule mod_headers.c>
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    Header always set X-Frame-Options "DENY"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none';"
+    Header always unset X-Powered-By
+</IfModule>
+
+# Block direct HTTP access to internal directories and sensitive files
+RedirectMatch 403 ^/(src|services|database|keys|storage|vendor|bin|client-sdk|tests|ai-worker)/
+<FilesMatch "(?i:(^\.env|composer\.(json|lock)|\.(sqlite|db|sqlite3|bak|backup|pem|key|sql|log))$)">
+    Require all denied
+</FilesMatch>
