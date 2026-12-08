@@ -295,6 +295,13 @@ class CommanderToolRegistry
                     'targets' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['revoked_devices', 'resolved_tickets', 'resolved_errors', 'acknowledged_alerts']]],
                 ],
             ]),
+            $this->fn('search_internet', 'Search the live internet for up-to-date facts, documentation, news, or technical references.', [
+                'type' => 'object',
+                'properties' => [
+                    'query' => ['type' => 'string', 'description' => 'Search query string.'],
+                ],
+                'required' => ['query'],
+            ]),
         ];
     }
 
@@ -348,6 +355,7 @@ class CommanderToolRegistry
             'delete_license_or_order'   => $this->deleteLicenseOrOrder((string)($args['type'] ?? 'license'), (int)($args['id'] ?? 0)),
             'delete_connection_channel' => $this->deleteConnectionChannel((int)($args['account_id'] ?? 0)),
             'purge_stale_records'       => $this->purgeStaleRecords(is_array($args['targets'] ?? null) ? $args['targets'] : []),
+            'search_internet'           => $this->searchInternet((string)($args['query'] ?? '')),
             default                     => ['ok' => false, 'error' => "Unknown tool: {$toolName}"],
         };
     }
@@ -1141,6 +1149,65 @@ class CommanderToolRegistry
             }
         }
         return ['ok' => true, 'purged' => $counts];
+    }
+
+    private function searchInternet(string $query): array
+    {
+        if ($query === '') {
+            return ['ok' => false, 'error' => 'Search query is required.'];
+        }
+
+        // Use DuckDuckGo HTML scrape for zero-API-key search
+        $url = 'https://html.duckduckgo.com/html/?q=' . urlencode($query);
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_TIMEOUT => 10,
+            CURLOPT_USERAGENT => 'Mozilla/5.0 (compatible; Friday/1.0; +https://spectraops.algaletech.com)',
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+        ]);
+        $html = curl_exec($ch);
+        $errno = curl_errno($ch);
+        $error = curl_error($ch);
+        curl_close($ch);
+
+        if ($errno) {
+            return ['ok' => false, 'error' => "cURL error ({$errno}): {$error}"];
+        }
+
+        // Parse result snippets from DuckDuckGo HTML
+        $results = [];
+        if (preg_match_all('/class="result__snippet"[^>]*>(.*?)<\/a>/s', $html, $matches)) {
+            foreach ($matches[1] as $snippet) {
+                $clean = strip_tags($snippet);
+                $clean = html_entity_decode($clean, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $clean = trim(preg_replace('/\s+/', ' ', $clean));
+                if ($clean !== '') {
+                    $results[] = $clean;
+                }
+            }
+        }
+
+        // Fallback: try to extract from result__url or other patterns
+        if (empty($results) && preg_match_all('/class="result__url"[^>]*>(.*?)<\/a>/s', $html, $matches)) {
+            foreach ($matches[1] as $urlText) {
+                $clean = strip_tags($urlText);
+                $clean = html_entity_decode($clean, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $clean = trim(preg_replace('/\s+/', ' ', $clean));
+                if ($clean !== '') {
+                    $results[] = $clean;
+                }
+            }
+        }
+
+        return [
+            'ok' => true,
+            'query' => $query,
+            'results' => array_slice($results, 0, 8),
+            'count' => count($results),
+        ];
     }
 
     private function nowExpr(): string
