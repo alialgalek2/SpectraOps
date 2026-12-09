@@ -442,8 +442,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['action'] ?? '') === 'downloa
 // --- SPECTRAOPS UNIFIED DELETION SUITE ---
 
 // 1. Delete Fleet Deployment
-if (isset($_GET['delete_deployment'])) {
-    $depId = (int)$_GET['delete_deployment'];
+// 1. Delete Deployment
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_deployment']) && isset($_POST['csrf_token']) && hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    $depId = (int)$_POST['delete_deployment'];
     $del = $pdo->prepare("DELETE FROM central_deployments WHERE id = ?");
     $del->execute([$depId]);
     header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?') . '?status=deployment_deleted');
@@ -451,16 +452,16 @@ if (isset($_GET['delete_deployment'])) {
 }
 
 // 2. Delete Error Log (Individual or Purge Resolved)
-if (isset($_GET['delete_error'])) {
-    $errId = (int)$_GET['delete_error'];
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_error']) && isset($_POST['csrf_token']) && hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    $errId = (int)$_POST['delete_error'];
     $del = $pdo->prepare("DELETE FROM central_error_logs WHERE id = ?");
     $del->execute([$errId]);
     header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?') . '?page=errors&status=error_deleted');
     exit;
 }
 
-if (isset($_GET['purge_resolved_errors'])) {
-    $prodFilter = isset($_GET['product_id']) ? (int)$_GET['product_id'] : 0;
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['purge_resolved_errors']) && isset($_POST['csrf_token']) && hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    $prodFilter = isset($_POST['product_id']) ? (int)$_POST['product_id'] : 0;
     if ($prodFilter > 0) {
         $stmt = $pdo->prepare("DELETE FROM central_error_logs WHERE (status = 'resolved' OR resolved = 1) AND deployment_id IN (SELECT id FROM central_deployments WHERE product_id = ?)");
         $stmt->execute([$prodFilter]);
@@ -472,23 +473,23 @@ if (isset($_GET['purge_resolved_errors'])) {
 }
 
 // 3. Delete Support Ticket
-if (isset($_GET['delete_ticket'])) {
-    $ticketId = (int)$_GET['delete_ticket'];
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_ticket']) && isset($_POST['csrf_token']) && hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    $ticketId = (int)$_POST['delete_ticket'];
     $del = $pdo->prepare("DELETE FROM central_support_tickets WHERE id = ?");
     $del->execute([$ticketId]);
     header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?') . '?page=tickets&status=ticket_deleted');
     exit;
 }
 
-if (isset($_GET['purge_resolved_tickets'])) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['purge_resolved_tickets']) && isset($_POST['csrf_token']) && hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
     $pdo->exec("DELETE FROM central_support_tickets WHERE status IN ('resolved', 'closed')");
     header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?') . '?page=tickets&status=resolved_tickets_purged');
     exit;
 }
 
 // 4. Delete Published Release & Remove Physical ZIP File
-if (isset($_GET['delete_release'])) {
-    $relId = (int)$_GET['delete_release'];
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_release']) && isset($_POST['csrf_token']) && hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    $relId = (int)$_POST['delete_release'];
     
     // Fetch file path before deleting record
     $stmt = $pdo->prepare("SELECT package_filename FROM central_releases WHERE id = ?");
@@ -515,8 +516,8 @@ if (isset($_GET['delete_release'])) {
 }
 
 // 5. Delete Product, Codebase Directory & All Associated Data
-if (isset($_GET['delete_product'])) {
-    $prodId = (int)$_GET['delete_product'];
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_product']) && isset($_POST['csrf_token']) && hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    $prodId = (int)$_POST['delete_product'];
     
     $stmt = $pdo->prepare("SELECT product_slug FROM central_products WHERE id = ?");
     $stmt->execute([$prodId]);
@@ -550,8 +551,8 @@ if (isset($_GET['delete_product'])) {
 }
 
 // 6. Delete License
-if (isset($_GET['delete_license'])) {
-    $licId = (int)$_GET['delete_license'];
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_license']) && isset($_POST['csrf_token']) && hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    $licId = (int)$_POST['delete_license'];
     $del = $pdo->prepare("DELETE FROM central_licenses WHERE id = ?");
     $del->execute([$licId]);
     header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?') . '?page=licenses&status=license_deleted');
@@ -559,8 +560,8 @@ if (isset($_GET['delete_license'])) {
 }
 
 // 6b. Delete VendPulse Offline License
-if (isset($_GET['delete_vp_license'])) {
-    $licId = (int)$_GET['delete_vp_license'];
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_vp_license']) && isset($_POST['csrf_token']) && hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    $licId = (int)$_POST['delete_vp_license'];
     $vpService = new VendPulseLicenseService($pdo);
     $vpService->deleteLicense($licId);
     $_SESSION['flash_feedback'] = ['msg' => 'VendPulse offline license removed successfully.', 'type' => 'success'];
@@ -595,8 +596,8 @@ if (isset($_GET['download_vp_pubkey'])) {
 }
 
 // 7. Delete Admin User
-if (isset($_GET['delete_admin_user'])) {
-    $userId = (int)$_GET['delete_admin_user'];
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_admin_user']) && isset($_POST['csrf_token']) && hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    $userId = (int)$_POST['delete_admin_user'];
     $currentAdminId = (int)($_SESSION['fleet_user_id'] ?? $_SESSION['fleet_admin_id'] ?? 0);
 
     // Prevent self-deletion
