@@ -73,6 +73,42 @@
   --dur-lg: 200ms;
 }
 
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* surfaces - SpectraOps dark-navy palette */
+  --ink: #0b1120;        /* page background */
+  --panel: #0f172a;      /* rail, strip, panels */
+  --panel-2: #1e293b;    /* hover, inputs */
+  --raise: #334155;      /* selected, popovers */
+
+  /* lines */
+  --line: #1e293b;
+  --line-soft: #0f172a;
+  --line-strong: #334155;
+  --line-control: #475569;
+
+  /* text */
+  --text: #f1f5f9;
+  --text-dim: #94a3b8;
+  --text-faint: #64748b;
+
+  /* accent (SpectraOps Cyan/Blue) */
+  --accent: #06b6d4;
+  --accent-hover: #22d3ee;
+  --accent-bg: rgba(6, 182, 212, 0.1);
+  --accent-tx: #22d3ee;
+  --on-accent: #0f172a;
+
+  /* status overrides for dark mode clarity */
+  --ok-bg: rgba(16, 185, 129, 0.1);
+  --warn-bg: rgba(245, 158, 11, 0.1);
+  --crit-bg: rgba(239, 68, 68, 0.1);
+  --dead-bg: rgba(113, 113, 122, 0.1);
+  
+  --row-crit: rgba(239, 68, 68, 0.08);
+}
+
 /* ---------- 2. Base ------------------------------------------------------ */
 *, *::before, *::after { box-sizing: border-box; }
 @supports (scrollbar-color: auto) {
@@ -107,13 +143,14 @@ code, pre, .mono { font-family: var(--font-mono); font-feature-settings: "zero" 
 
 /* ---------- 3. App shell ------------------------------------------------- */
 .app { display: grid; grid-template-columns: var(--rail-w) minmax(0, 1fr); min-height: 100vh; }
-.main { display: flex; flex-direction: column; min-width: 0; }
+.main { display: flex; flex-direction: column; min-width: 0; padding-left: var(--rail-w); }
 
 .rail {
-  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  position: fixed; left: 0; top: 0; height: 100vh; overflow-y: auto; z-index: 50;
   display: flex; flex-direction: column; align-items: center; gap: 8px;
   padding: 16px 0; background: var(--panel); border-right: 1px solid var(--line);
   transition: width var(--dur-lg) var(--ease);
+  width: var(--rail-w);
 }
 .rail:hover { --rail-w: 220px; align-items: stretch; padding: 16px 12px; }
 .brand { display: flex; align-items: center; justify-content: center; gap: 9px; padding: 0 0 16px; margin-bottom: 8px; border-bottom: 1px solid var(--line-soft); color: var(--text); }

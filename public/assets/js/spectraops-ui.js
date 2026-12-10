@@ -79,8 +79,35 @@
   };
   SO.rowClass = function (status) { return ROW[String(status || '').toLowerCase()] || ''; };
 
-  /* ---- tiny sparkline (values -> inline SVG path) ----------------------- */
-  SO.sparkline = function (values, label) {
+  /* ---- theme toggle ---------------------------------------------------- */
+  SO.setTheme = function (theme) {
+    if (theme === 'dark') {
+      document.documentElement.setAttribute('data-theme', 'dark');
+      try { localStorage.setItem('so_theme', 'dark'); } catch (_) {}
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+      try { localStorage.setItem('so_theme', 'light'); } catch (_) {}
+    }
+    var btn = document.querySelector('[data-theme-toggle]');
+    if (btn) {
+      btn.setAttribute('aria-pressed', theme === 'dark' ? 'true' : 'false');
+      btn.title = theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode';
+    }
+  };
+
+  SO.toggleTheme = function () {
+    var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    SO.setTheme(isDark ? 'light' : 'dark');
+  };
+
+  /* Initialize theme from localStorage or system preference immediately */
+  try {
+    var savedTheme = localStorage.getItem('so_theme');
+    if (savedTheme === 'dark' || (!savedTheme && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    }
+  } catch (_) {}
+
     var v = (values || []).map(Number).filter(function (n) { return !isNaN(n) && n >= 0; });
     if (v.length < 2) return '';
     var W = 240, H = 44, pad = 3, min = Math.min.apply(null, v), max = Math.max.apply(null, v), span = max - min || 1;
@@ -673,8 +700,9 @@
       try { localStorage.setItem('so_cmd_voice', el.value || ''); } catch (_) {}
       return;
     }
-    if (el && el.hasAttribute('data-auto-submit') && el.form) {
-      el.form.submit();
+    if (el && el.hasAttribute('data-theme-toggle')) {
+      SO.toggleTheme();
+      return;
     }
   });
 
@@ -719,7 +747,15 @@
       });
     } catch (_) {}
     try {
-      var isMobile = window.matchMedia && window.matchMedia('(max-width: 720px)').matches;
+      var savedTheme = localStorage.getItem('so_theme');
+      var isDark = savedTheme === 'dark' || (!savedTheme && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      var themeBtn = document.querySelector('[data-theme-toggle]');
+      if (themeBtn) {
+        themeBtn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+        themeBtn.title = isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
+      }
+    } catch (_) {}
+
       var navBtn = document.querySelector('[data-nav-toggle]');
       if (!isMobile && localStorage.getItem('so_rail_hidden') === '1') {
         document.body.classList.add('rail-hidden');
