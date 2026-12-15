@@ -1138,6 +1138,7 @@ class AiWorkforceView
             <section class="panel" data-friday-pane="chat">
               <div class="hud-bar">
                 <div class="hud-status">
+                  <span class="chat-title">Friday</span>
                   <span class="hud-online"><span class="dot dot-ok"></span>FRIDAY ONLINE</span>
                   <span class="pill pill-info mono" id="cmd-routing-badge" title="<?= so_e((string)($lastRouting['routing_reason'] ?? 'Task-based smart model routing')) ?>"><?= so_e($routingBadge) ?></span>
                   <span class="pill <?= $lastRun ? 'pill-ok' : 'pill-dead' ?>">Voice: en-GB Ready</span>
