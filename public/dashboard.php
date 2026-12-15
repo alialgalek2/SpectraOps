@@ -2885,6 +2885,7 @@ if ($filterStatus !== 'all') {
     <div><dt>Unreachable</dt><dd class="is-dead"><?= (int)$unreachableCount ?></dd></div>
     <div><dt>Build behind latest</dt><dd class="is-warn"><?= (int)$outdatedCount ?></dd></div>
   </dl>
+  <button type="button" class="btn btn-primary ov-hero-cta" data-open="#dlg-register"><?= so_icon('plus') ?>Register deployment</button>
 </section>
 
 <div class="ov-body">
