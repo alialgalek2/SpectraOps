@@ -533,6 +533,16 @@ body.has-overlay { overflow: hidden; }
 .friday-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
 .friday-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .friday-tab .count { font-size: 11px; color: var(--text-dim); }
+
+/* Memory tab: teach form as two fields + textarea (POST names unchanged) */
+.teach-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.teach-field { display: grid; gap: 6px; font-size: 12px; color: var(--text-dim); }
+.teach-field textarea.input { resize: vertical; min-height: 72px; font-family: inherit; }
+@media (max-width: 720px) {
+  .teach-grid { grid-template-columns: 1fr; }
+  .friday-tabs { gap: 16px; }
+  .friday-tab { font-size: 13px; }
+}
 .section-label { font-size: 12px; font-weight: 500; color: var(--text-faint); margin-bottom: 8px; }
 .panel-foot { padding: 10px 16px; border-top: 1px solid var(--line); font-size: 12px; }
 .inline { display: inline; }
@@ -576,6 +586,13 @@ body.has-overlay { overflow: hidden; }
 /* ---------- 12. Executive Commander -------------------------------------- */
 .cmd-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); gap: 16px; align-items: start; }
 @media (max-width: 1024px) { .cmd-grid { grid-template-columns: 1fr; } }
+/* Friday tabs: Chat = single centred thread; other tabs = full-width side pane */
+.cmd-grid[data-friday-view="chat"] { grid-template-columns: minmax(0, 1fr); }
+.cmd-grid[data-friday-view="chat"] > .hf-side { display: none; }
+.cmd-grid[data-friday-view="chat"] > .panel { width: 100%; max-width: 860px; justify-self: center; }
+.cmd-grid[data-friday-view="chat"] .cmd-stream { max-height: 62vh; }
+.cmd-grid:not([data-friday-view="chat"]) { grid-template-columns: minmax(0, 1fr); }
+.cmd-grid:not([data-friday-view="chat"]) > .hf-side { max-width: 860px; width: 100%; justify-self: center; }
 .cmd-stream { display: grid; gap: 12px; max-height: 480px; overflow-y: auto; padding: 16px; background: var(--ink); border-bottom: 1px solid var(--line); }
 .cmd-msg { display: grid; gap: 6px; padding: 12px 14px; border-radius: var(--r); border: 1px solid var(--line); background: var(--panel); }
 .cmd-msg.is-user { background: var(--panel-2); border-color: var(--line-strong); }

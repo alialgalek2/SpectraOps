@@ -259,6 +259,12 @@
     var t = e.target;
     if (t && t.nodeType !== 1) t = t.parentElement;
     if (!t || !t.closest) return;
+    var themeEl = t.closest('[data-theme-toggle]');
+    if (themeEl) {
+      e.preventDefault();
+      SO.toggleTheme();
+      return;
+    }
     var errEl = t.closest('[data-err-open]');
     if (errEl) {
       e.preventDefault();
@@ -702,10 +708,6 @@
       try { localStorage.setItem('so_cmd_voice', el.value || ''); } catch (_) {}
       return;
     }
-    if (el && el.hasAttribute('data-theme-toggle')) {
-      SO.toggleTheme();
-      return;
-    }
     if (el && el.hasAttribute('data-auto-submit') && el.form) {
       el.form.submit();
     }
@@ -817,6 +819,9 @@
     });
     Array.prototype.forEach.call(document.querySelectorAll('[data-friday-pane]'), function (p) {
       p.hidden = p.getAttribute('data-friday-pane') !== name;
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.cmd-grid'), function (g) {
+      g.setAttribute('data-friday-view', name);
     });
   }
   document.addEventListener('click', function (e) {

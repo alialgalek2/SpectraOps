@@ -1364,16 +1364,24 @@ class AiWorkforceView
                       <input type="hidden" name="action" value="ai_cmd_save_memory">
                       <input type="hidden" name="scope" value="business_fact">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
-                      <select class="select" name="category" aria-label="Memory category">
-                        <option value="business_profile">business_profile</option>
-                        <option value="products_pricing">products_pricing</option>
-                        <option value="operations_rules">operations_rules</option>
-                        <option value="communication_style">communication_style</option>
-                        <option value="approvals_policy">approvals_policy</option>
-                        <option value="contacts_channels">contacts_channels</option>
-                      </select>
-                      <input class="input mono" type="text" name="entity_key" placeholder="Rule key e.g. refund_policy">
-                      <input class="input" type="text" name="summary" placeholder="Teach Friday a business rule or fact…" required>
+                      <div class="teach-grid">
+                        <label class="teach-field"><span>Category</span>
+                          <select class="select" name="category" aria-label="Memory category">
+                            <option value="business_profile">business_profile</option>
+                            <option value="products_pricing">products_pricing</option>
+                            <option value="operations_rules">operations_rules</option>
+                            <option value="communication_style">communication_style</option>
+                            <option value="approvals_policy">approvals_policy</option>
+                            <option value="contacts_channels">contacts_channels</option>
+                          </select>
+                        </label>
+                        <label class="teach-field"><span>Rule name</span>
+                          <input class="input mono" type="text" name="entity_key" placeholder="refund_policy">
+                        </label>
+                      </div>
+                      <label class="teach-field"><span>What should Friday remember</span>
+                        <textarea class="input" name="summary" rows="3" placeholder="A business rule or fact…" required></textarea>
+                      </label>
                       <div class="btn-row" style="justify-content:space-between;">
                         <label class="check"><input type="checkbox" name="is_core" value="1" checked> Core Rule</label>
                         <button type="submit" class="btn btn-sm btn-primary">Teach Friday</button>
