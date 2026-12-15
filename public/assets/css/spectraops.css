@@ -524,6 +524,15 @@ body.has-overlay { overflow: hidden; }
 .skip-link { position: absolute; left: 12px; top: 8px; z-index: 100; padding: 8px 12px; border-radius: var(--r); background: var(--accent); color: var(--on-accent); font-weight: 600; transform: translateY(-160%); }
 .skip-link:focus { transform: none; color: var(--on-accent); text-decoration: none; }
 [hidden] { display: none !important; }
+
+/* ---- Friday section tabs (Chat · Memory · Files · Automations · Tools) ---- */
+.friday-tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--line); margin: 4px 0 18px; overflow-x: auto; scrollbar-width: none; }
+.friday-tabs::-webkit-scrollbar { display: none; }
+.friday-tab { appearance: none; background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 10px 0; color: var(--text-dim); font: inherit; font-size: 14px; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.friday-tab:hover { color: var(--text); }
+.friday-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.friday-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.friday-tab .count { font-size: 11px; color: var(--text-dim); }
 .section-label { font-size: 12px; font-weight: 500; color: var(--text-faint); margin-bottom: 8px; }
 .panel-foot { padding: 10px 16px; border-top: 1px solid var(--line); font-size: 12px; }
 .inline { display: inline; }

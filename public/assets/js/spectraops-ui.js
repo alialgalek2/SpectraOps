@@ -108,6 +108,8 @@
     }
   } catch (_) {}
 
+  /* ---- tiny sparkline (values -> inline SVG path) ----------------------- */
+  SO.sparkline = function (values, label) {
     var v = (values || []).map(Number).filter(function (n) { return !isNaN(n) && n >= 0; });
     if (v.length < 2) return '';
     var W = 240, H = 44, pad = 3, min = Math.min.apply(null, v), max = Math.max.apply(null, v), span = max - min || 1;
@@ -704,6 +706,9 @@
       SO.toggleTheme();
       return;
     }
+    if (el && el.hasAttribute('data-auto-submit') && el.form) {
+      el.form.submit();
+    }
   });
 
   document.addEventListener('DOMContentLoaded', function () {
@@ -755,7 +760,8 @@
         themeBtn.title = isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
       }
     } catch (_) {}
-
+    try {
+      var isMobile = window.matchMedia && window.matchMedia('(max-width: 720px)').matches;
       var navBtn = document.querySelector('[data-nav-toggle]');
       if (!isMobile && localStorage.getItem('so_rail_hidden') === '1') {
         document.body.classList.add('rail-hidden');
@@ -801,5 +807,24 @@
         }, 5000);
       }
     }
+  });
+
+  /* ---- Friday tabs: show one pane group at a time (data-* only) ---- */
+  function showFridayTab(name) {
+    var tabs = document.querySelectorAll('[data-friday-tab]');
+    Array.prototype.forEach.call(tabs, function (t) {
+      t.setAttribute('aria-selected', t.getAttribute('data-friday-tab') === name ? 'true' : 'false');
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-friday-pane]'), function (p) {
+      p.hidden = p.getAttribute('data-friday-pane') !== name;
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var t = e.target && e.target.closest ? e.target.closest('[data-friday-tab]') : null;
+    if (!t) return;
+    showFridayTab(t.getAttribute('data-friday-tab'));
+  });
+  document.addEventListener('DOMContentLoaded', function () {
+    if (document.querySelector('[data-friday-tab]')) showFridayTab('chat');
   });
 })();

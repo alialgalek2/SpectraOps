@@ -1126,9 +1126,16 @@ class AiWorkforceView
 
         <div class="content">
           <?php endif; ?>
+          <nav class="friday-tabs" role="tablist" aria-label="Friday sections">
+            <button type="button" role="tab" class="friday-tab" aria-selected="true" data-friday-tab="chat">Chat</button>
+            <button type="button" role="tab" class="friday-tab" aria-selected="false" data-friday-tab="memory">Memory <span class="count"><?= $memCount ?></span></button>
+            <button type="button" role="tab" class="friday-tab" aria-selected="false" data-friday-tab="files">Files <span class="count"><?= count($files) ?></span></button>
+            <button type="button" role="tab" class="friday-tab" aria-selected="false" data-friday-tab="automations">Automations <span class="count"><?= count($workflows) ?></span></button>
+            <button type="button" role="tab" class="friday-tab" aria-selected="false" data-friday-tab="tools">Tools <span class="count"><?= count($policies) ?></span></button>
+          </nav>
           <div class="cmd-grid">
             <!-- Left 70%: Executive Command Console -->
-            <section class="panel">
+            <section class="panel" data-friday-pane="chat">
               <div class="hud-bar">
                 <div class="hud-status">
                   <span class="hud-online"><span class="dot dot-ok"></span>FRIDAY ONLINE</span>
@@ -1305,7 +1312,7 @@ class AiWorkforceView
                 foreach ($corePillars as $cp) { if (!empty($coveredCats[$cp])) $hit++; }
                 $readinessPct = (int)round(($hit / count($corePillars)) * 100);
               ?>
-              <section class="panel">
+              <section class="panel" data-friday-pane="memory">
                 <div class="panel-head">
                   <h2>Active Memory Bank</h2>
                   <div class="btn-row">
@@ -1376,7 +1383,7 @@ class AiWorkforceView
                 <?php endif; ?>
               </section>
 
-              <section class="panel">
+              <section class="panel" data-friday-pane="files">
                 <div class="panel-head"><h2>Cloud Files &amp; Rearranged Vault</h2><small><?= count($files) ?> files</small></div>
                 <ul class="list">
                   <?php if (empty($files)): ?>
@@ -1414,7 +1421,7 @@ class AiWorkforceView
                 <?php endif; ?>
               </section>
 
-              <section class="panel">
+              <section class="panel" data-friday-pane="automations">
                 <div class="panel-head"><h2>24/7 Scheduled Workflows</h2><small><?= count($workflows) ?> saved</small></div>
                 <ul class="list">
                   <?php if (empty($workflows)): ?>
@@ -1453,7 +1460,7 @@ class AiWorkforceView
                 </ul>
               </section>
 
-              <section class="panel">
+              <section class="panel" data-friday-pane="tools">
                 <div class="panel-head"><h2>Connected Apps &amp; Channels</h2><small><?= count($connections) ?> bridges</small></div>
                 <ul class="list">
                   <?php foreach ($connections as $conn):
@@ -1479,7 +1486,7 @@ class AiWorkforceView
                 </ul>
               </section>
 
-              <section class="panel">
+              <section class="panel" data-friday-pane="tools">
                 <div class="panel-head"><h2>Tool Autonomy Matrix</h2><small><?= count($policies) ?> tools</small></div>
                 <ul class="list">
                   <?php foreach ($policies as $pol):
