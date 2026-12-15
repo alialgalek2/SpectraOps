@@ -1,15 +1,50 @@
-# SpectraOps UI Redesign & Feature Enhancements - Project State
+﻿# SpectraOps UI Redesign - Project State
 
-## Status: READY FOR LIVE DEPLOYMENT
+## Status: IN PROGRESS (layout restoration pass)
 
 ### Completed Tasks
-1. **Discovery & Asset Analysis**: Inspected repository structure, parsed `SpectraOps Overview, minimal.html` and design reference assets.
-2. **Design Tokens & CSS Migration**: Updated `public/assets/css/spectraops.css` with minimalist light-mode color palette (`#faf9f5` background, `--panel: #FFFFFF`, `--accent: #2563EB`, etc.) and self-hosted Inter & JetBrains Mono fonts.
-3. **Navigation Shell Refactoring**: Implemented collapsible icon-rail (`.rail`) navigation system in `spectraops.css` and updated dashboard shell bindings.
-4. **Overview & Friday HUD Redesign**: Updated `public/dashboard.php` and CSS to align with the minimalist light-mode design.
-5. **Friday Capabilities**: Added `search_internet` tool to `src/Services/CommanderToolRegistry.php`.
+1. Discovery: design reference extracted to `design_ref/extracted/` (Overview, Overview_phone, Friday_chat, Friday_phone, Friday_memory).
+2. Design tokens: light + dark palettes already in `public/assets/css/spectraops.css` (`:root` and `[data-theme="dark"]`).
+3. Theme persistence: `public/assets/js/spectraops-ui.js` `SO.setTheme` / `SO.toggleTheme` writes `localStorage` key `so_theme`; click delegation via `[data-theme-toggle]`.
+4. Friday tool: `search_internet` in `src/Services/CommanderToolRegistry.php` (commit 5dbe5ee).
 
-### Architectural Constraints & Rules
-- Zero inline event handlers (using `data-*` delegation).
-- British English (`en-GB`) voice persona for Friday.
-- Preservation of `.htaccess`, `config/`, and live deployment secrets.
+### Completed (Overview pass)
+- Overview hero block (status headline, subline, metric row) added in public/dashboard.php, matching design_ref/Overview, desktop.png.
+- Dashboard body gets page-<activePage> class; Overview hides the old status strip and summary bar via body.page-overview.
+- New CSS: .ov-hero, .ov-metrics in spectraops.css.
+- Theme: current light/dark palette kept (user choice). Navigation: hover-expanding icon rail kept (user choice).
+
+### Completed (screenshot pass)
+- Overview body restructured to screenshot layout: attention panel, tickets/errors side-by-side (.ov-pair), Friday status footer (.ov-friday).
+- Header links (Support desk, All errors) replace hidden panel footers.
+- Friday pages (Chat, Memory, Files, Automations, Tools) NOT implemented; separate chunk pending approval.
+
+### In-Progress (this pass)
+- Fix broken multi-column layout in `spectraops.css`.
+- Fix rail/main offset so the sidebar never overlaps or squeezes content.
+- Add visible theme toggle button to the topbar (`public/dashboard.php`, `.topbar-actions`).
+
+### Root Cause Found
+- `.app` is `grid-template-columns: var(--rail-w) minmax(0,1fr)`, but `.rail` is `position: fixed`, so it occupies no grid cell.
+- `.main` is the only grid child and also carries `padding-left: var(--rail-w)`. The content is pushed right by the rail width and then squeezed inside the single column.
+- Result: content area is narrow and `.grid-2` / `.grid-auto` items stack.
+- The 1100px and 720px media blocks also change `--rail-w`, which compounds the offset.
+
+### Architectural Constraints & Existing Backend Bindings
+- All POST actions in `public/dashboard.php` (`ai_cmd_*`, license/deployment/release/order/ticket handlers) must remain unchanged.
+- Telemetry endpoints and heartbeat status logic are not touched.
+- Friday/Groq hooks (`ai_cmd_chat`, `ai_cmd_confirm`, etc.) are not touched.
+- Zero inline event handlers: use `data-*` delegation only.
+- British English voice for Friday.
+- Never delete files; move to `.trash/`.
+
+### Key Decisions
+- `.app` becomes a single-column flow container. `.rail` stays `position: fixed` (z-index 50, mobile 70). `.main` gets `margin-left: var(--rail-w)` instead of padding, so the rail cannot overlap content.
+- `--rail-w` is the single source of truth for offset. Hover expansion of the rail is an overlay (does not change `.main` offset).
+- Theme toggle is a `button[data-theme-toggle]` in `.topbar-actions`, using the existing JS handler.
+
+### Deployment
+- Push to `origin/main` triggers `.github/workflows/deploy.yml` (FTP to `spectraops.algaletech.com`).
+- CSS/JS versioned by `filemtime`.
+
+

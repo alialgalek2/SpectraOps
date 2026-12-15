@@ -2696,7 +2696,7 @@ if ($filterStatus !== 'all') {
 <link rel="stylesheet" href="assets/css/spectraops.css?v=<?= (int)@filemtime(__DIR__ . '/assets/css/spectraops.css') ?>">
 <meta name="csrf-token" content="<?= so_e((string)($_SESSION['csrf_token'] ?? '')) ?>">
 </head>
-<body>
+<body class="page-<?= so_e((string)$activePage) ?>">
 <?php so_icon_sprite(); ?>
 <a class="skip-link" href="#main">Skip to content</a>
 <div class="app">
@@ -2807,6 +2807,7 @@ if ($filterStatus !== 'all') {
     <?php endif; ?>
   </div>
   <div class="topbar-actions">
+    <button type="button" class="btn-icon theme-toggle" data-theme-toggle aria-pressed="false" aria-label="Toggle light and dark theme" title="Switch to Dark Mode"><svg class="icon icon-sun" aria-hidden="true" focusable="false"><use href="#i-sun"/></svg><svg class="icon icon-moon" aria-hidden="true" focusable="false"><use href="#i-moon"/></svg></button>
     <?php if ($activePage === 'overview'): ?>
       <span class="live" id="live-clock">live</span>
       <button type="button" class="btn btn-primary" data-open="#dlg-link-deploy"><?= so_icon('plus') ?>Link deployment</button>
@@ -2871,8 +2872,23 @@ if ($filterStatus !== 'all') {
 </div>
 
 <div class="content">
-<div class="grid-2">
-  <section class="panel" aria-labelledby="att-h">
+<section class="ov-hero" aria-label="Fleet status summary">
+  <div class="ov-hero-head">
+    <span class="ov-hero-dot <?= $criticalCount > 0 ? 'is-crit' : ($warningCount > 0 ? 'is-warn' : 'is-ok') ?>" aria-hidden="true"></span>
+    <h2 class="ov-hero-title"><?= $criticalCount > 0 ? 'Critical systems need attention' : ($warningCount > 0 ? 'Some systems need attention' : 'All systems healthy') ?></h2>
+  </div>
+  <p class="ov-hero-sub"><?= (int)$healthyCount ?> of <?= (int)$totalDeployments ?> systems reporting on schedule.<?= count($recentErrors) > 0 ? ' ' . (int)count($recentErrors) . ' recent error group(s).' : ' No errors in the last 24 hours.' ?></p>
+  <dl class="ov-metrics">
+    <div><dt>Healthy</dt><dd class="is-ok"><?= (int)$healthyCount ?></dd></div>
+    <div><dt>Warning</dt><dd class="is-warn"><?= (int)$warningCount ?></dd></div>
+    <div><dt>Critical</dt><dd class="is-crit"><?= (int)$criticalCount ?></dd></div>
+    <div><dt>Unreachable</dt><dd class="is-dead"><?= (int)$unreachableCount ?></dd></div>
+    <div><dt>Build behind latest</dt><dd class="is-warn"><?= (int)$outdatedCount ?></dd></div>
+  </dl>
+</section>
+
+<div class="ov-body">
+  <section class="panel ov-attention" aria-labelledby="att-h">
     <div class="panel-head">
       <h2 id="att-h">Needs attention</h2>
       <small><?= count(array_filter($deployments, fn($d) => ($d['computed_status'] ?? '') !== 'healthy')) ?> of <?= (int)$totalDeployments ?> systems</small>
@@ -2928,9 +2944,9 @@ if ($filterStatus !== 'all') {
     <div class="panel-foot"><a href="?page=deployments">View the whole fleet</a></div>
   </section>
 
-  <div class="stack">
+  <div class="ov-pair">
     <section class="panel" aria-labelledby="tk-h">
-      <div class="panel-head"><h2 id="tk-h">Open tickets</h2><small><?= (int)$openTicketsCount ?> open</small></div>
+      <div class="panel-head"><h2 id="tk-h">Open tickets <small><?= (int)$openTicketsCount ?></small></h2><a href="?page=tickets">Support desk</a></div>
       <ul class="list">
         <?php 
         $openTickets = array_filter($tickets ?? [], fn($t) => in_array($t['status'] ?? '', ['open', 'in_progress'], true));
@@ -2956,7 +2972,7 @@ if ($filterStatus !== 'all') {
     </section>
 
     <section class="panel" aria-labelledby="er-h">
-      <div class="panel-head"><h2 id="er-h">Recent errors</h2><small>last 24 hours</small></div>
+      <div class="panel-head"><h2 id="er-h">Recent errors</h2><a href="?page=errors">All errors</a></div>
       <ul class="list">
         <?php if (empty($recentErrors)): ?>
           <li class="dim" style="padding:16px;">Zero exception incidents recorded recently.</li>
@@ -2978,6 +2994,12 @@ if ($filterStatus !== 'all') {
       <div class="panel-foot"><a href="?page=errors">See every error</a></div>
     </section>
   </div>
+</div>
+</div>
+<div class="ov-friday">
+  <span class="ov-friday-state"><span class="dot dot-ok" aria-hidden="true"></span>Friday is online</span>
+  <span class="dim">Assistant standing by</span>
+  <a href="?page=overview#commander-hud">Open Friday</a>
 </div>
 <div id="commander-hud" style="margin-top:20px;">
 <?= AiWorkforceView::renderCommander($aiCmdPulse ?? [], $aiCmdMessages ?? [], $aiCmdMemories ?? [], $aiCmdPolicies ?? [], (int)($aiCmdSessionId ?? 0), $isAdmin, (string)($_SESSION['csrf_token'] ?? ''), $aiCmdPending ?? null, [
