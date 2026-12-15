@@ -527,7 +527,8 @@ body.has-overlay { overflow: hidden; }
 [hidden] { display: none !important; }
 
 /* ---- Friday section tabs (Chat · Memory · Files · Automations · Tools) ---- */
-.friday-tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--line); margin: 4px 0 18px; overflow-x: auto; scrollbar-width: none; }
+.friday-tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--line); margin: 4px 0 18px; overflow-x: auto; }
+@supports (scrollbar-width: none) { .friday-tabs { scrollbar-width: none; } }
 .friday-tabs::-webkit-scrollbar { display: none; }
 .friday-tab { appearance: none; background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 10px 0; color: var(--text-dim); font: inherit; font-size: 14px; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
 .friday-tab:hover { color: var(--text); }
@@ -636,7 +637,8 @@ body.has-overlay { overflow: hidden; }
   .cmd-grid[data-friday-view="chat"] > .panel { max-width: none; }
   .cmd-grid[data-friday-view="chat"] .cmd-stream { max-height: none; min-height: 52vh; }
   .cmd-compose { position: sticky; bottom: 0; padding: 10px 12px; }
-  .cmd-compose .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .cmd-compose .chips { flex-wrap: nowrap; overflow-x: auto; }
+  @supports (scrollbar-width: none) { .cmd-compose .chips { scrollbar-width: none; } }
   .cmd-compose .chips::-webkit-scrollbar { display: none; }
   .cmd-compose .chip { flex: 0 0 auto; }
   .hud-bar { padding: 10px 12px; }
