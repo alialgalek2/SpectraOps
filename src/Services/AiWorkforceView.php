@@ -1294,6 +1294,17 @@ class AiWorkforceView
                     <button type="button" class="btn btn-icon" id="cmd-mic-btn" data-cmd-mic title="Voice input" aria-label="Voice input"><?= so_icon('activity') ?></button>
                     <button type="submit" class="btn btn-primary">Send</button>
                   </form>
+                  <?php
+                    $toolsOn = [];
+                    foreach ($policies as $tp) {
+                        if (($tp['autonomy_mode'] ?? 'auto_execute') === 'auto_execute') $toolsOn[] = (string)$tp['tool_name'];
+                    }
+                  ?>
+                  <p class="cmd-foot-meta">
+                    Tools on: <span class="mono"><?= so_e(implode(' · ', array_slice($toolsOn, 0, 4)) ?: 'none') ?></span>
+                    <span class="cmd-foot-sep">·</span>
+                    Speak replies: <span data-cmd-tts-label>Off</span> · Voice: Sonia (en-GB)
+                  </p>
                 </div>
               <?php endif; ?>
             </section>

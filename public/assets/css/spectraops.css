@@ -604,11 +604,24 @@ body.has-overlay { overflow: hidden; }
 .cmd-compose-row { display: flex; gap: 8px; align-items: center; }
 .cmd-compose-row .input { flex: 1; min-width: 0; }
 /* Compose bar as a rounded field with inline +, mic and Send (screenshot) */
+/* Chat tab: screenshot-style composer (rounded bar, Send) and footer meta line */
 .cmd-compose-row { border: 1px solid var(--line-control); border-radius: 12px; background: var(--ink); padding: 6px 6px 6px 8px; }
 .cmd-compose-row .input { border: 0; background: transparent; box-shadow: none; }
 .cmd-compose-row .input:focus { outline: none; }
 .cmd-compose-row .btn-icon { border: 0; background: transparent; }
 .cmd-compose .chips { flex-wrap: wrap; }
+.cmd-foot-meta { margin: 0; font-size: 11.5px; color: var(--text-faint); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cmd-foot-sep { opacity: .6; }
+/* Chat header: title, status line, routing + actions (screenshot) */
+.cmd-grid[data-friday-view="chat"] .hud-bar { background: transparent; border: 0; padding: 0 0 14px; }
+.cmd-grid[data-friday-view="chat"] .hud-telemetry { background: transparent; border: 0; padding: 0; }
+/* Chat thread: centred, message bubbles right-aligned for Ali, Friday left */
+.cmd-grid[data-friday-view="chat"] .cmd-stream { background: transparent; border: 0; padding: 8px 0; gap: 18px; }
+.cmd-grid[data-friday-view="chat"] .cmd-msg { background: transparent; border: 0; padding: 0; }
+.cmd-grid[data-friday-view="chat"] .cmd-msg.is-user { justify-self: end; background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; max-width: 70%; }
+.cmd-grid[data-friday-view="chat"] .cmd-msg-head { font-size: 11px; }
+.cmd-grid[data-friday-view="chat"] .cmd-msg-body { font-size: 14px; line-height: 1.55; }
+.cmd-grid[data-friday-view="chat"] .cmd-compose { background: transparent; padding: 10px 0 0; }
 /* Chat tab: centred thread footer chips scroll on one line on phones */
 @media (max-width: 720px) {
   .cmd-grid[data-friday-view="chat"] > .panel { max-width: none; }

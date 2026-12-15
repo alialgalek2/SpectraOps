@@ -378,6 +378,7 @@
       e.preventDefault();
       var on = ttsBtn.getAttribute('aria-pressed') !== 'true';
       ttsBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      Array.prototype.forEach.call(document.querySelectorAll('[data-cmd-tts-label]'), function (l) { l.textContent = on ? 'On' : 'Off'; });
       ttsBtn.textContent = on ? 'Speak Reply: On' : 'Speak Reply: Off';
       try { localStorage.setItem('so_cmd_tts', on ? '1' : '0'); } catch (_) {}
       if (on) {
