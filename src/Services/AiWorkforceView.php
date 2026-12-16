@@ -1158,27 +1158,32 @@ class AiWorkforceView
                         <?php endif; ?>
                       </select>
                     </form>
-                    <button type="button" class="btn btn-sm" data-open="#dlg-cmd-models">Manage Models</button>
-                    <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
-                      <input type="hidden" name="action" value="ai_cmd_run_worker">
-                      <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
-                      <button type="submit" class="btn btn-sm btn-primary">Run Cloud Tick Now</button>
-                    </form>
-                  <?php endif; ?>
-                  <button type="button" class="btn btn-sm" id="cmd-cloud-voice-toggle" data-cmd-cloud-voice aria-pressed="false">Cloud Voice: Off</button>
-                  <button type="button" class="btn btn-sm" id="cmd-tts-toggle" data-cmd-tts aria-pressed="false">Speak Reply: Off</button>
-                  <select class="select" id="cmd-voice-select" data-cmd-voice-select aria-label="British English Voice" style="max-width:170px;">
-                    <option value="">en-GB Auto (British)</option>
-                  </select>
-                  <button type="button" class="btn btn-sm" data-cmd-voice-test>Test Voice</button>
-                  <a href="dashboard.php?page=ai_mobile" class="btn btn-sm">Mobile &amp; QR Pair</a>
-                  <?php if ($isAdmin): ?>
                     <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="inline">
                       <input type="hidden" name="action" value="ai_cmd_new_session">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
-                      <button type="submit" class="btn btn-sm">New Thread</button>
+                      <button type="submit" class="btn btn-sm">New thread</button>
                     </form>
                   <?php endif; ?>
+                  <details class="hud-more">
+                    <summary class="btn btn-sm" aria-label="Voice and model options">&#8943;</summary>
+                    <div class="hud-more-menu">
+                      <?php if ($isAdmin): ?>
+                        <button type="button" class="btn btn-sm" data-open="#dlg-cmd-models">Manage Models</button>
+                        <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>">
+                          <input type="hidden" name="action" value="ai_cmd_run_worker">
+                          <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                          <button type="submit" class="btn btn-sm btn-primary">Run Cloud Tick Now</button>
+                        </form>
+                      <?php endif; ?>
+                      <button type="button" class="btn btn-sm" id="cmd-cloud-voice-toggle" data-cmd-cloud-voice aria-pressed="false">Cloud Voice: Off</button>
+                      <button type="button" class="btn btn-sm" id="cmd-tts-toggle" data-cmd-tts aria-pressed="false">Speak Reply: Off</button>
+                      <select class="select" id="cmd-voice-select" data-cmd-voice-select aria-label="British English Voice">
+                        <option value="">en-GB Auto (British)</option>
+                      </select>
+                      <button type="button" class="btn btn-sm" data-cmd-voice-test>Test Voice</button>
+                      <a href="dashboard.php?page=ai_mobile" class="btn btn-sm">Mobile &amp; QR Pair</a>
+                    </div>
+                  </details>
                 </div>
               </div>
               <?php
