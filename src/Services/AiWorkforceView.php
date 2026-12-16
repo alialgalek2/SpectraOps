@@ -1331,10 +1331,13 @@ class AiWorkforceView
               ?>
               <section class="panel" data-friday-pane="memory">
                 <div class="panel-head">
-                  <h2>Active Memory Bank</h2>
+                  <h2>What Friday knows</h2>
                   <div class="btn-row">
                     <span class="pill <?= $readinessPct >= 75 ? 'pill-ok' : 'pill-warn' ?>"><?= $readinessPct ?>% Trained</span>
-                    <small><?= $memCount ?> rules</small>
+                    <small><?= $memCount ?> rules · <?= $readinessPct ?>% trained</small>
+                    <?php if ($isAdmin): ?>
+                      <button type="button" class="btn btn-primary" data-open="#dlg-teach-friday">Teach Friday</button>
+                    <?php endif; ?>
                   </div>
                 </div>
                 <ul class="list">
@@ -1375,38 +1378,46 @@ class AiWorkforceView
                     <?php endforeach; ?>
                   <?php endif; ?>
                 </ul>
-                <?php if ($isAdmin): ?>
-                  <div class="panel-body" style="border-top:1px solid var(--line);">
-                    <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="stack" style="gap:8px;">
-                      <input type="hidden" name="action" value="ai_cmd_save_memory">
-                      <input type="hidden" name="scope" value="business_fact">
-                      <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
-                      <div class="teach-grid">
-                        <label class="teach-field"><span>Category</span>
-                          <select class="select" name="category" aria-label="Memory category">
-                            <option value="business_profile">business_profile</option>
-                            <option value="products_pricing">products_pricing</option>
-                            <option value="operations_rules">operations_rules</option>
-                            <option value="communication_style">communication_style</option>
-                            <option value="approvals_policy">approvals_policy</option>
-                            <option value="contacts_channels">contacts_channels</option>
-                          </select>
-                        </label>
-                        <label class="teach-field"><span>Rule name</span>
-                          <input class="input mono" type="text" name="entity_key" placeholder="refund_policy">
-                        </label>
-                      </div>
-                      <label class="teach-field"><span>What should Friday remember</span>
-                        <textarea class="input" name="summary" rows="3" placeholder="A business rule or fact…" required></textarea>
-                      </label>
-                      <div class="btn-row" style="justify-content:space-between;">
-                        <label class="check"><input type="checkbox" name="is_core" value="1" checked> Core Rule</label>
-                        <button type="submit" class="btn btn-sm btn-primary">Teach Friday</button>
-                      </div>
-                    </form>
-                  </div>
-                <?php endif; ?>
               </section>
+
+              <?php if ($isAdmin): ?>
+              <div class="overlay" id="dlg-teach-friday" role="dialog" aria-modal="true" aria-labelledby="dlg-teach-title" aria-hidden="true">
+                <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>" class="dialog" style="max-width:560px;">
+                  <input type="hidden" name="action" value="ai_cmd_save_memory">
+                  <input type="hidden" name="scope" value="business_fact">
+                  <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                  <div class="dialog-head">
+                    <h2 id="dlg-teach-title">Teach Friday</h2>
+                    <button type="button" class="btn btn-icon btn-sm" data-close aria-label="Close"><?= so_icon('x') ?></button>
+                  </div>
+                  <div class="dialog-body" style="display:grid; gap:12px;">
+                    <div class="teach-grid">
+                      <label class="teach-field"><span>Category</span>
+                        <select class="select" name="category" aria-label="Memory category">
+                          <option value="business_profile">business_profile</option>
+                          <option value="products_pricing">products_pricing</option>
+                          <option value="operations_rules">operations_rules</option>
+                          <option value="communication_style">communication_style</option>
+                          <option value="approvals_policy">approvals_policy</option>
+                          <option value="contacts_channels">contacts_channels</option>
+                        </select>
+                      </label>
+                      <label class="teach-field"><span>Rule name</span>
+                        <input class="input mono" type="text" name="entity_key" placeholder="refund_policy">
+                      </label>
+                    </div>
+                    <label class="teach-field"><span>What should Friday remember</span>
+                      <textarea class="input" name="summary" rows="3" placeholder="A business rule or fact…" required></textarea>
+                    </label>
+                    <label class="check"><input type="checkbox" name="is_core" value="1" checked> Core rule, always applied</label>
+                  </div>
+                  <div class="dialog-foot">
+                    <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save rule</button>
+                  </div>
+                </form>
+              </div>
+              <?php endif; ?>
 
               <section class="panel" data-friday-pane="files">
                 <div class="panel-head"><h2>Cloud Files &amp; Rearranged Vault</h2><small><?= count($files) ?> files</small></div>

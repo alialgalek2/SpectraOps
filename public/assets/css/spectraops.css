@@ -648,6 +648,13 @@ body.has-overlay { overflow: hidden; }
   .cmd-compose .chip { flex: 0 0 auto; }
   .hud-bar { padding: 10px 12px; }
   .hud-telemetry { display: none; }
+  .hud-more-menu { right: -8px; }
+  /* Memory/Files/Automations/Tools tabs phone */
+  .cmd-grid[data-friday-view="memory"] .panel,
+  .cmd-grid[data-friday-view="files"] .panel,
+  .cmd-grid[data-friday-view="automations"] .panel,
+  .cmd-grid[data-friday-view="tools"] .panel { max-width: none; }
+  .teach-grid { grid-template-columns: 1fr; }
 }
 .cmd-confirm { padding: 12px 14px; border-radius: var(--r); border: 1px solid var(--warn); background: var(--warn-bg); color: var(--warn-tx); display: grid; gap: 8px; }
 .hud-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; background: var(--panel-2); border-bottom: 1px solid var(--line); }
