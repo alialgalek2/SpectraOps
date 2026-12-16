@@ -14,13 +14,16 @@
 - New CSS: .ov-hero, .ov-metrics in spectraops.css.
 - Theme: current light/dark palette kept (user choice). Navigation: hover-expanding icon rail kept (user choice).
 
-### Completed (Friday pass, commits 58add3c, 0153861)
+### Completed (Friday pass, commits 58add3c, 0153861, 8cf0abe, c15198e)
 - `spectraops-ui.js` syntax restored (commit 065d0ed had removed the sparkline header, `data-auto-submit` branch, `isMobile` line, and a `try {` block). `node --check` passes.
 - Theme toggle: click handler moved to the click delegate (was in `change`, so the button did nothing). Persists via `localStorage` key `so_theme`.
 - Friday tabs: Chat · Memory · Files · Automations · Tools (`data-friday-tab` / `data-friday-pane`). `showFridayTab()` sets `data-friday-view` on `.cmd-grid`; Chat is a single centred column with the side pane hidden.
-- Memory tab: teach form uses Category + Rule name row and a textarea (POST names unchanged).
-- Chat compose: rounded input bar; phone (<=720px) sticky compose bar and horizontal chip row.
-- Overview phone: 2x2 metric grid and full-width "Register deployment" CTA (`.ov-hero-cta`, `data-open="#dlg-register"`), hidden on desktop.
+- **Chat header**: routing select, **New thread**, and `⋯` menu (`<details class="hud-more">`) holding Manage Models, Run Cloud Tick, Cloud Voice, Speak Reply, voice select, Test Voice, Mobile & QR Pair.
+- **Chat thread**: centred, user messages right-aligned bubbles, Friday left-aligned plain text. Composer: rounded bar with +, mic, Send.
+- **Chat footer**: "Tools on: …" (auto-execute policies), "Speak replies: On/Off · Voice: Sonia (en-GB)" — live-updated via TTS toggle.
+- **Memory tab** ("What Friday knows"): readiness pill, rule count, **Teach Friday** button opens dialog. Rule list: category tag, Core pill, mono name, summary, Active/Paused toggle, delete ×.
+- **Teach Friday dialog**: Category + Rule name row, textarea, "Core rule, always applied" checkbox, Cancel / Save rule. POST `ai_cmd_save_memory` unchanged.
+- **Phone layouts** (≤720px): Chat sticky composer + horizontal chips; Memory single-column teach grid; Files/Automations/Tools full-width panels.
 - Lint: `php -l` clean on `dashboard.php` and `AiWorkforceView.php`; `node --check` clean. Browser render NOT verified (user asked to skip browser checks).
 
 ### Open items
