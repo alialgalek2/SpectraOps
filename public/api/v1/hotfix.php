@@ -170,6 +170,17 @@ try {
             echo json_encode(['status' => 'success', 'message' => 'Hotfix rejected.']);
             break;
 
+        case 'verify':
+            if ($method !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'Method not allowed']);
+                exit;
+            }
+            $id = (int)($input['id'] ?? 0);
+            $res = $service->verifyActiveWave($id, $userId, $userRole, $ip);
+            echo json_encode(['status' => 'success', 'data' => $res]);
+            break;
+
         case 'advance':
             if ($method !== 'POST') {
                 http_response_code(405);

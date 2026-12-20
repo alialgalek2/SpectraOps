@@ -1087,11 +1087,10 @@ class AiWorkforceView
             }
         } else {
             $brainOptions += [
-                'openai/gpt-oss-120b'                         => 'Groq · GPT-OSS 120B',
-                'qwen/qwen3.8-27b'                            => 'Groq · Qwen 3.8 27B',
-                'openai/gpt-oss-20b'                          => 'Groq · GPT-OSS 20B',
-                'openrouter/google/gemma-4-27b-it:free'       => 'OpenRouter · Gemma 4 27B (Free)',
-                'openrouter/qwen/qwen-2.5-72b-instruct:free'  => 'OpenRouter · Qwen 2.5 72B (Free)',
+                'openai/gpt-oss-120b'    => 'Groq · GPT-OSS 120B',
+                'qwen/qwen3.8-27b'       => 'Groq · Qwen 3.8 27B',
+                'openai/gpt-oss-20b'     => 'Groq · GPT-OSS 20B',
+                'gemini-3.8-flash'       => 'Gemini 3.8 Flash',
             ];
         }
         $routingBadge = $activeBrain === 'auto'
@@ -1629,7 +1628,6 @@ class AiWorkforceView
                         <label for="cmd-m-prov">Provider</label>
                         <select class="select" id="cmd-m-prov" name="provider">
                           <option value="groq">Groq</option>
-                          <option value="openrouter">OpenRouter</option>
                           <option value="openai">OpenAI</option>
                           <option value="gemini">Google Gemini</option>
                           <option value="anthropic">Anthropic</option>
@@ -1851,7 +1849,7 @@ class AiWorkforceView
           <div class="strip-item">
             <span class="strip-label"><span class="dot <?= !empty($envStatus['GROQ_API_KEY']) ? 'dot-ok' : 'dot-crit' ?>"></span>AI Brains</span>
             <div class="strip-value <?= !empty($envStatus['GROQ_API_KEY']) ? 'is-ok' : 'is-crit' ?>"><?= !empty($envStatus['GROQ_API_KEY']) ? 'Online' : 'Missing' ?></div>
-            <div class="strip-sub">Groq <?= !empty($envStatus['GROQ_API_KEY']) ? 'set' : 'unset' ?> · OpenRouter <?= !empty($envStatus['OPENROUTER_API_KEY']) ? 'set' : 'unset' ?></div>
+            <div class="strip-sub">Groq <?= !empty($envStatus['GROQ_API_KEY']) ? 'set' : 'unset' ?> · Gemini <?= !empty($envStatus['GEMINI_API_KEY']) ? 'set' : 'unset' ?></div>
           </div>
           <div class="strip-item">
             <span class="strip-label"><span class="dot dot-accent"></span>App Bridges</span>
@@ -1945,7 +1943,7 @@ class AiWorkforceView
                     <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
                     <div class="grid-2" style="gap:8px;">
                       <div class="field"><label for="conn-groq">Groq API Key</label><input class="input mono" id="conn-groq" name="groq_api_key" type="password" placeholder="<?= !empty($envStatus['GROQ_API_KEY']) ? '•••••••• (set)' : 'gsk_...' ?>"></div>
-                      <div class="field"><label for="conn-or">OpenRouter API Key</label><input class="input mono" id="conn-or" name="openrouter_api_key" type="password" placeholder="<?= !empty($envStatus['OPENROUTER_API_KEY']) ? '•••••••• (set)' : 'sk-or-...' ?>"></div>
+                      <div class="field"><label for="conn-gemini">Gemini API Key</label><input class="input mono" id="conn-gemini" name="gemini_api_key" type="password" placeholder="<?= !empty($envStatus['GEMINI_API_KEY']) ? '•••••••• (set)' : 'AIza...' ?>"></div>
                     </div>
                     <div class="grid-2" style="gap:8px;">
                       <div class="field"><label for="conn-tg-tok">Telegram Bot Token</label><input class="input mono" id="conn-tg-tok" name="telegram_bot_token" type="password" placeholder="<?= !empty($envStatus['TELEGRAM_BOT_TOKEN']) ? '•••••••• (set)' : '123456:ABC...' ?>"></div>

@@ -82,11 +82,11 @@ assertS1(($qRes['tasks_completed'] ?? 0) === 1 && ($qRes['tasks_failed'] ?? 0) =
 $runsCount = (int)$pdo->query("SELECT COUNT(*) FROM ai_cloud_worker_runs")->fetchColumn();
 assertS1($runsCount === 1, 'Cloud worker run logged in ai_cloud_worker_runs');
 
-// 3. switch_commander_brain (Groq <-> OpenRouter)
+// 3. switch_commander_brain (Groq <-> OpenAI/Gemini)
 $reg = new CommanderToolRegistry($pdo);
 $cmd = new ExecutiveCommanderService($pdo, $mockWorkerLlm);
-$sw1 = $reg->executeTool('switch_commander_brain', ['model' => 'openrouter/google/gemma-4-27b-it:free']);
-assertS1(!empty($sw1['ok']) && $sw1['provider'] === 'openrouter' && $cmd->getActiveBrain() === 'openrouter/google/gemma-4-27b-it:free', 'switch_commander_brain switched to OpenRouter free model');
+$sw1 = $reg->executeTool('switch_commander_brain', ['model' => 'gemini-3.8-flash']);
+assertS1(!empty($sw1['ok']) && $sw1['provider'] === 'groq' && $cmd->getActiveBrain() === 'gemini-3.8-flash', 'switch_commander_brain switched to Gemini 3.8 Flash');
 $sw2 = $reg->executeTool('switch_commander_brain', ['model' => 'openai/gpt-oss-120b']);
 assertS1(!empty($sw2['ok']) && $sw2['provider'] === 'groq' && $cmd->getActiveBrain() === 'openai/gpt-oss-120b', 'switch_commander_brain switched back to Groq GPT-OSS 120B');
 

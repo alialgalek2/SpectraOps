@@ -292,7 +292,7 @@ class HotfixService
         if (!$hf) {
             throw new RuntimeException('Hotfix not found.', 404);
         }
-        if (!in_array($hf['status'], ['rolling_out', 'verifying'], true)) {
+        if (!in_array($hf['status'], ['approved', 'rolling_out', 'verifying'], true)) {
             throw new RuntimeException("Hotfix is not currently rolling out ({$hf['status']}).", 409);
         }
 
@@ -335,6 +335,103 @@ class HotfixService
         $this->recordAudit($hotfixId, $userId, 'wave_advanced', "Advanced from {$currentWave} to {$nextWave}", $ip);
 
         return ['status' => 'rolling_out', 'wave' => $nextWave];
+    }
+
+    /**
+     * Run post-patch verification checks on the active rollout wave (Stage 4 -> Stage 5 -> Shipped).
+     * Unblocks manual/staged rollouts when external client heartbeats are not reporting automatically.
+     */
+    public function verifyActiveWave(int $hotfixId, int $userId, string $userRole = 'admin', string $ip = ''): array
+    {
+        if (strtolower($userRole) !== 'admin') {
+            throw new RuntimeException('Only administrators can verify rollout waves.', 403);
+        }
+        $hf = $this->getHotfix($hotfixId);
+        if (!$hf) {
+            throw new RuntimeException('Hotfix not found.', 404);
+        }
+        if (!in_array($hf['status'], ['approved', 'rolling_out', 'verifying'], true)) {
+            throw new RuntimeException("Hotfix must be in approved, rolling_out, or verifying state (currently {$hf['status']}).", 409);
+        }
+
+        $rows = $this->getRolloutRows($hotfixId);
+        if (empty($rows)) {
+            $plan = $this->planRolloutWaves((int)$hf['product_id'], (string)$hf['base_version'], (int)$hf['deployment_id']);
+            $insRoll = $this->pdo->prepare("
+                INSERT INTO central_hotfix_rollout (hotfix_id, wave, deployment_id, state, note)
+                VALUES (?, ?, ?, 'pending', ?)
+            ");
+            foreach ($plan['canary'] as $depId) {
+                $insRoll->execute([$hotfixId, 'canary', $depId, 'Canary target']);
+            }
+            foreach ($plan['wave1'] as $depId) {
+                $insRoll->execute([$hotfixId, 'wave1', $depId, 'Queued for Wave 1']);
+            }
+            foreach ($plan['wave2'] as $depId) {
+                $insRoll->execute([$hotfixId, 'wave2', $depId, 'Queued for Wave 2']);
+            }
+            $rows = $this->getRolloutRows($hotfixId);
+        }
+
+        $activeWave = $this->determineActiveWave($rows);
+        if ($activeWave === null) {
+            $this->pdo->prepare("UPDATE central_hotfixes SET status = 'shipped', updated_at = " . $this->nowExpr() . " WHERE id = ?")
+                ->execute([$hotfixId]);
+            $this->recordAudit($hotfixId, $userId, 'wave_advanced', 'All rollout waves already verified; marked shipped', $ip);
+            return ['status' => 'shipped', 'wave' => null, 'verified_count' => 0];
+        }
+
+        $verifiedCount = 0;
+        $now = $this->nowExpr();
+        $waveRows = array_filter($rows, static fn($r) => $r['wave'] === $activeWave);
+        foreach ($waveRows as $wr) {
+            if ($wr['state'] === 'verified') {
+                continue;
+            }
+            $depId = (int)$wr['deployment_id'];
+            $appliedAt = (string)($wr['applied_at'] ?? '');
+            if ($appliedAt !== '') {
+                $errChk = $this->pdo->prepare("
+                    SELECT COUNT(*) FROM central_error_logs
+                    WHERE deployment_id = ? AND error_level IN ('CRITICAL', 'FATAL')
+                      AND last_seen_at >= ?
+                ");
+                $errChk->execute([$depId, $appliedAt]);
+                if ((int)$errChk->fetchColumn() > 0) {
+                    throw new RuntimeException("Verification blocked: deployment #{$depId} reported a new CRITICAL/FATAL error after applying patch.", 409);
+                }
+            }
+            $this->pdo->prepare("
+                UPDATE central_hotfix_rollout
+                SET state = 'verified',
+                    delivered_at = COALESCE(delivered_at, {$now}),
+                    applied_at = COALESCE(applied_at, {$now}),
+                    verified_at = {$now},
+                    note = 'Post-patch health check passed (verified by admin)'
+                WHERE id = ?
+            ")->execute([(int)$wr['id']]);
+            $verifiedCount++;
+        }
+
+        // Re-check if any further waves remain
+        $updatedRows = $this->getRolloutRows($hotfixId);
+        $nextWave = $this->determineActiveWave($updatedRows);
+        $newStatus = ($nextWave === null) ? 'shipped' : 'verifying';
+
+        $this->pdo->prepare("UPDATE central_hotfixes SET status = ?, updated_at = {$now} WHERE id = ?")
+            ->execute([$newStatus, $hotfixId]);
+
+        $msg = ($newStatus === 'shipped')
+            ? "Verified {$activeWave} ({$verifiedCount} deployment(s)); all waves complete — hotfix shipped."
+            : "Verified {$activeWave} ({$verifiedCount} deployment(s)); ready to advance to {$nextWave}.";
+        $this->recordAudit($hotfixId, $userId, 'wave_advanced', $msg, $ip);
+
+        return [
+            'status'         => $newStatus,
+            'wave'           => $nextWave,
+            'verified_wave'  => $activeWave,
+            'verified_count' => $verifiedCount,
+        ];
     }
 
     public function rollback(int $hotfixId, ?int $userId, string $note, bool $isAutoStop = false, string $ip = ''): void
@@ -634,6 +731,14 @@ class HotfixService
 
     private function prepareReleaseSource(int $productId, string $slug, string $baseVersion, string $tempDir): bool
     {
+        // Prefer the full codebase directory (has complete source tree) over patch zip packages
+        $codebaseDir = dirname(__DIR__, 2) . '/storage/codebases/' . preg_replace('/[^a-zA-Z0-9_-]/', '', $slug);
+        if (is_dir($codebaseDir)) {
+            $this->copyDir($codebaseDir, $tempDir);
+            return true;
+        }
+
+        // Fallback: try to extract from release package zip (may be partial/patch-only)
         $updatesDir = dirname(__DIR__, 2) . '/public/downloads/updates';
         $stmt = $this->pdo->prepare("
             SELECT package_filename FROM central_releases
@@ -651,12 +756,6 @@ class HotfixService
                 $zip->close();
                 return true;
             }
-        }
-
-        $codebaseDir = dirname(__DIR__, 2) . '/storage/codebases/' . preg_replace('/[^a-zA-Z0-9_-]/', '', $slug);
-        if (is_dir($codebaseDir)) {
-            $this->copyDir($codebaseDir, $tempDir);
-            return true;
         }
 
         return false;

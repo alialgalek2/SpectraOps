@@ -14,7 +14,7 @@ require_once __DIR__ . '/SocialMediaService.php';
 
 /**
  * Native 24/7 Cloud PHP Worker & Cron Engine:
- * - Multi-provider LLM client (Groq primary + OpenRouter brain/429 fallback)
+ * - Multi-provider LLM client (Groq primary, OpenAI & Gemini support)
  * - Lock-guarded atomic task queue processor
  * - CAT (Africa/Khartoum) built-in sweeps & natural-language workflows
  */
@@ -42,30 +42,14 @@ class CloudWorkerService
         $providerHint = strtolower(trim((string)($modelConfig['provider'] ?? '')));
         if ($this->llmTransport !== null) {
             $resp = ($this->llmTransport)($messages, $tools ?? [], $model, $jsonMode);
-            $provider = $providerHint !== '' ? $providerHint : (str_starts_with($model, 'openrouter/') ? 'openrouter' : 'groq');
+            $provider = $providerHint !== '' ? $providerHint : 'groq';
             return ['data' => $resp, 'provider' => $provider, 'model' => $model];
         }
 
         $customUrl = trim((string)($modelConfig['base_url'] ?? ''));
         $customKey = trim((string)($modelConfig['api_key'] ?? ''));
         if ($providerHint === '') {
-            $providerHint = str_starts_with($model, 'openrouter/') ? 'openrouter' : 'groq';
-        }
-
-        if ($providerHint === 'openrouter' || str_starts_with($model, 'openrouter/')) {
-            $orModel = str_starts_with($model, 'openrouter/') ? substr($model, strlen('openrouter/')) : $model;
-            $url = $customUrl !== '' ? rtrim($customUrl, '/') . '/chat/completions' : 'https://openrouter.ai/api/v1/chat/completions';
-            $key = $customKey !== '' ? $customKey : $this->env('OPENROUTER_API_KEY');
-            $data = $this->postChatCompletion(
-                $url,
-                $key,
-                $orModel,
-                $messages,
-                $tools,
-                $jsonMode,
-                ['HTTP-Referer: https://spectraops.algaletech.com', 'X-Title: SpectraOps Executive Commander']
-            );
-            return ['data' => $data, 'provider' => 'openrouter', 'model' => $model];
+            $providerHint = 'groq';
         }
 
         if ($providerHint === 'openai' || $providerHint === 'gemini' || $providerHint === 'custom_openai_compatible') {
@@ -114,20 +98,6 @@ class CloudWorkerService
             );
             return ['data' => $data, 'provider' => 'groq', 'model' => $model];
         } catch (RuntimeException $e) {
-            $orKey = $this->env('OPENROUTER_API_KEY');
-            if ($e->getCode() === 429 && $orKey !== '' && empty($modelConfig)) {
-                $fallback = $this->env('OPENROUTER_FALLBACK_MODEL', 'google/gemma-4-27b-it:free');
-                $data = $this->postChatCompletion(
-                    'https://openrouter.ai/api/v1/chat/completions',
-                    $orKey,
-                    $fallback,
-                    $messages,
-                    $tools,
-                    $jsonMode,
-                    ['HTTP-Referer: https://spectraops.algaletech.com', 'X-Title: SpectraOps Executive Commander']
-                );
-                return ['data' => $data, 'provider' => 'openrouter', 'model' => 'openrouter/' . $fallback];
-            }
             throw $e;
         }
     }
@@ -532,9 +502,6 @@ class CloudWorkerService
 
     private function estimateCost(string $model, int $inTok, int $outTok): float
     {
-        if (str_starts_with($model, 'openrouter/') && str_ends_with($model, ':free')) {
-            return 0.0;
-        }
         $rate = self::PRICING[$model] ?? self::PRICING['openai/gpt-oss-120b'];
         return round((($inTok / 1_000_000) * $rate['in']) + (($outTok / 1_000_000) * $rate['out']), 6);
     }

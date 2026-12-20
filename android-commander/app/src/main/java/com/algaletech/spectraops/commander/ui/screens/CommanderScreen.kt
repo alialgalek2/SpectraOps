@@ -190,7 +190,8 @@ fun CommanderScreen(
                 "openai/gpt-oss-120b" to "GPT-OSS 120B",
                 "qwen/qwen3.8-27b" to "Qwen 3.8 27B",
                 "openai/gpt-oss-20b" to "GPT-OSS 20B",
-                "openrouter/google/gemma-4-27b-it:free" to "Gemma 4 27B (Free)"
+                "gemini-3.8-flash" to "Gemini 3.8 Flash",
+                "gpt-4o-mini" to "GPT-4o Mini"
             )
         )
     }

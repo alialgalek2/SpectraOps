@@ -80,9 +80,10 @@ VALUES
 ('composio_bridge', 'Composio / External MCP Bridge', '{"base_url":"https://backend.composio.dev/api/v2","entity_id":"default"}', 0),
 ('wordpress_wpvibe', 'WordPress (algaletech.com WPVibe)', '{"site_url":"https://www.algaletech.com"}', 1);
 
+-- Commander policies (Groq + OpenAI + Gemini only, no OpenRouter)
 INSERT OR IGNORE INTO ai_commander_policies (tool_name, autonomy_mode, description)
 VALUES
-('switch_commander_brain', 'auto_execute', 'Switch Executive Commander active LLM brain across Groq and OpenRouter'),
+('switch_commander_brain', 'auto_execute', 'Switch Executive Commander active LLM brain across Groq, OpenAI, and Gemini'),
 ('run_security_audit', 'auto_execute', 'Run defensive SSL, header, and sensitive-path exposure audit on company domains'),
 ('create_scheduled_workflow', 'auto_execute', 'Create or toggle a 24/7 recurring natural-language workflow'),
 ('run_named_routine', 'auto_execute', 'Execute or save a multi-step named Commander routine'),

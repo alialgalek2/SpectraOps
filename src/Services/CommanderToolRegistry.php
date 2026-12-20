@@ -10,6 +10,9 @@ require_once __DIR__ . '/AiWorkforceService.php';
 require_once __DIR__ . '/AiDispatchService.php';
 require_once __DIR__ . '/SocialMediaService.php';
 require_once __DIR__ . '/CommanderFileService.php';
+require_once dirname(__DIR__) . '/Hotfix/HotfixService.php';
+
+use FleetHub\Hotfix\HotfixService;
 
 /**
  * Executive Tool Registry exposing SpectraOps internal control-plane modules
@@ -134,7 +137,7 @@ class CommanderToolRegistry
                 ],
                 'required' => ['target', 'subject', 'body'],
             ]),
-            $this->fn('switch_commander_brain', 'Switch Executive Commander active LLM model between Groq (openai/gpt-oss-120b, qwen/qwen3.8-27b, openai/gpt-oss-20b) and OpenRouter (e.g. openrouter/google/gemma-4-27b-it:free, openrouter/qwen/qwen-2.5-72b-instruct:free).', [
+            $this->fn('switch_commander_brain', 'Switch Executive Commander active LLM model between Groq (openai/gpt-oss-120b, qwen/qwen3.8-27b, openai/gpt-oss-20b), OpenAI (gpt-4o-mini, gpt-4o), and Google Gemini (gemini-3.8-flash).', [
                 'type' => 'object',
                 'properties' => [
                     'model' => ['type' => 'string', 'description' => 'Target model identifier'],
@@ -302,6 +305,217 @@ class CommanderToolRegistry
                 ],
                 'required' => ['query'],
             ]),
+            // ---- AI Hotfix & Telemetry Control ----
+            $this->fn('list_hotfix_incidents', 'List AI Hotfix incidents with status, confidence, model, target file, and error summary.', [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'description' => 'Optional status filter (drafting, needs_review, rolling_out, verifying, shipped, failed, no_fix, rejected, rolled_back)'],
+                    'limit'  => ['type' => 'integer', 'description' => 'Max rows to return (default 20)'],
+                ],
+            ]),
+            $this->fn('get_hotfix_details', 'Inspect a single AI Hotfix incident in full, including diagnosis, patch_diff, safety checks, and rollout waves.', [
+                'type' => 'object',
+                'properties' => [
+                    'hotfix_id' => ['type' => 'integer', 'description' => 'central_hotfixes ID'],
+                ],
+                'required' => ['hotfix_id'],
+            ]),
+            $this->fn('approve_hotfix_patch', 'Approve a needs_review AI Hotfix patch and start canary Stage 4 rollout (audited).', [
+                'type' => 'object',
+                'properties' => [
+                    'hotfix_id' => ['type' => 'integer'],
+                    'note'      => ['type' => 'string', 'description' => 'Audit note explaining approval'],
+                ],
+                'required' => ['hotfix_id', 'note'],
+            ]),
+            $this->fn('reject_hotfix_patch', 'Reject or close an AI Hotfix incident with an audit note.', [
+                'type' => 'object',
+                'properties' => [
+                    'hotfix_id' => ['type' => 'integer'],
+                    'note'      => ['type' => 'string'],
+                ],
+                'required' => ['hotfix_id'],
+            ]),
+            $this->fn('verify_hotfix_wave', 'Run post-patch health verification on the active rollout wave (advances Stage 4 -> Stage 5 -> shipped).', [
+                'type' => 'object',
+                'properties' => [
+                    'hotfix_id' => ['type' => 'integer'],
+                ],
+                'required' => ['hotfix_id'],
+            ]),
+            $this->fn('advance_hotfix_stage', 'Advance a verified AI Hotfix rollout to the next wave or mark it shipped.', [
+                'type' => 'object',
+                'properties' => [
+                    'hotfix_id' => ['type' => 'integer'],
+                ],
+                'required' => ['hotfix_id'],
+            ]),
+            $this->fn('rollback_hotfix', 'Roll back an active AI Hotfix rollout and revert all wave targets.', [
+                'type' => 'object',
+                'properties' => [
+                    'hotfix_id' => ['type' => 'integer'],
+                    'note'      => ['type' => 'string'],
+                ],
+                'required' => ['hotfix_id'],
+            ]),
+            $this->fn('list_error_logs', 'List fleet error telemetry logs from central_error_logs.', [
+                'type' => 'object',
+                'properties' => [
+                    'unresolved_only' => ['type' => 'boolean', 'description' => 'Filter to unresolved errors only (default true)'],
+                    'limit'           => ['type' => 'integer', 'description' => 'Max rows to return (default 20)'],
+                ],
+            ]),
+            $this->fn('resolve_error_log', 'Mark one or more fleet error logs as resolved (audited).', [
+                'type' => 'object',
+                'properties' => [
+                    'error_id'    => ['type' => 'integer'],
+                    'resolved_by' => ['type' => 'string', 'description' => 'Version or reason string'],
+                ],
+                'required' => ['error_id'],
+            ]),
+            // ---- AI Workforce & Model Registry Control ----
+            $this->fn('list_ai_agents', 'List all AI Workforce agents, their departments, assigned models, token limits, and status.', [
+                'type' => 'object',
+                'properties' => [
+                    'department' => ['type' => 'string', 'description' => 'Optional department filter'],
+                ],
+            ]),
+            $this->fn('create_ai_agent', 'Create a new AI Workforce agent using Groq, OpenAI, or Gemini models (audited).', [
+                'type' => 'object',
+                'properties' => [
+                    'slug'              => ['type' => 'string'],
+                    'name'              => ['type' => 'string'],
+                    'department'        => ['type' => 'string'],
+                    'role_description'  => ['type' => 'string'],
+                    'model'             => ['type' => 'string', 'description' => 'Groq, OpenAI, Gemini model key or auto'],
+                    'system_prompt'     => ['type' => 'string'],
+                    'requires_approval' => ['type' => 'boolean'],
+                    'daily_token_limit' => ['type' => 'integer'],
+                ],
+                'required' => ['slug', 'name', 'department'],
+            ]),
+            $this->fn('update_ai_agent', 'Update an AI Workforce agent name, role, department, system prompt, approval flag, status, or token limit (audited).', [
+                'type' => 'object',
+                'properties' => [
+                    'slug'              => ['type' => 'string'],
+                    'name'              => ['type' => 'string'],
+                    'department'        => ['type' => 'string'],
+                    'role_description'  => ['type' => 'string'],
+                    'system_prompt'     => ['type' => 'string'],
+                    'requires_approval' => ['type' => 'boolean'],
+                    'daily_token_limit' => ['type' => 'integer'],
+                    'status'            => ['type' => 'string', 'enum' => ['active', 'paused', 'disabled']],
+                ],
+                'required' => ['slug'],
+            ]),
+            $this->fn('update_ai_agent_model', 'Reassign an AI Workforce agent (or all agents in a department) to a Groq, OpenAI, or Gemini model (audited).', [
+                'type' => 'object',
+                'properties' => [
+                    'slug'       => ['type' => 'string', 'description' => 'Agent slug (omit if updating whole department)'],
+                    'department' => ['type' => 'string', 'description' => 'Optional department to update in bulk'],
+                    'model'      => ['type' => 'string', 'description' => 'Target model key (Groq/OpenAI/Gemini or auto)'],
+                ],
+                'required' => ['model'],
+            ]),
+            $this->fn('delete_ai_agent', 'Delete a non-commander AI Workforce agent by slug (audited).', [
+                'type' => 'object',
+                'properties' => [
+                    'slug' => ['type' => 'string'],
+                ],
+                'required' => ['slug'],
+            ]),
+            $this->fn('list_ai_models', 'List all configured LLM models in ai_commander_models (Groq, OpenAI, Gemini).', [
+                'type' => 'object',
+                'properties' => [
+                    'enabled_only' => ['type' => 'boolean'],
+                ],
+            ]),
+            $this->fn('manage_ai_models', 'Add, enable/disable, or delete a model entry in ai_commander_models (Groq/OpenAI/Gemini only, audited).', [
+                'type' => 'object',
+                'properties' => [
+                    'action'       => ['type' => 'string', 'enum' => ['add', 'enable', 'disable', 'delete']],
+                    'model_key'    => ['type' => 'string'],
+                    'display_name' => ['type' => 'string'],
+                    'provider'     => ['type' => 'string', 'enum' => ['groq', 'openai', 'gemini']],
+                    'tier'         => ['type' => 'string', 'enum' => ['fast', 'balanced', 'reasoning', 'coding']],
+                    'priority'     => ['type' => 'integer'],
+                ],
+                'required' => ['action', 'model_key'],
+            ]),
+            // ---- System & Configuration ----
+            $this->fn('get_system_settings', 'Read SpectraOps runtime configuration, active LLM brain, provider key readiness, and feature flag rules.', [
+                'type' => 'object',
+                'properties' => [
+                    'key' => ['type' => 'string', 'description' => 'Optional setting key filter'],
+                ],
+            ]),
+            $this->fn('update_system_setting', 'Store or update a SpectraOps system setting or feature flag (audited; refuses raw API key overwrites).', [
+                'type' => 'object',
+                'properties' => [
+                    'setting_key' => ['type' => 'string'],
+                    'value'       => ['type' => 'string'],
+                    'description' => ['type' => 'string'],
+                ],
+                'required' => ['setting_key', 'value'],
+            ]),
+            // ---- Fleet, Tenants, Licensing & Users ----
+            $this->fn('list_licenses', 'List client software licenses from central_licenses.', [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'description' => 'Optional status filter'],
+                    'limit'  => ['type' => 'integer'],
+                ],
+            ]),
+            $this->fn('create_license', 'Generate and persist a new SpectraOps client license key in central_licenses (audited).', [
+                'type' => 'object',
+                'properties' => [
+                    'product_id'   => ['type' => 'integer', 'description' => 'central_products ID (default 1)'],
+                    'client_name'  => ['type' => 'string'],
+                    'client_email' => ['type' => 'string'],
+                    'license_type' => ['type' => 'string', 'description' => 'standard, enterprise, trial (default standard)'],
+                    'max_seats'    => ['type' => 'integer', 'description' => 'Seat limit (default 5)'],
+                    'days_valid'   => ['type' => 'integer', 'description' => 'Validity duration in days (default 365)'],
+                ],
+                'required' => ['client_name'],
+            ]),
+            $this->fn('create_tenant', 'Register a new client deployment/tenant in central_deployments (audited).', [
+                'type' => 'object',
+                'properties' => [
+                    'product_id'        => ['type' => 'integer', 'description' => 'central_products ID (default 1)'],
+                    'client_name'       => ['type' => 'string'],
+                    'deployment_domain' => ['type' => 'string'],
+                    'environment'       => ['type' => 'string', 'enum' => ['production', 'staging', 'development']],
+                    'current_version'   => ['type' => 'string'],
+                ],
+                'required' => ['client_name', 'deployment_domain'],
+            ]),
+            $this->fn('update_tenant', 'Update a client deployment/tenant name, domain, environment, version, or status (audited).', [
+                'type' => 'object',
+                'properties' => [
+                    'deployment_id'     => ['type' => 'integer'],
+                    'client_name'       => ['type' => 'string'],
+                    'deployment_domain' => ['type' => 'string'],
+                    'environment'       => ['type' => 'string'],
+                    'current_version'   => ['type' => 'string'],
+                    'status'            => ['type' => 'string'],
+                    'is_active'         => ['type' => 'boolean'],
+                ],
+                'required' => ['deployment_id'],
+            ]),
+            $this->fn('list_users', 'List SpectraOps dashboard users (excluding password hashes).', [
+                'type' => 'object',
+                'properties' => [
+                    'limit' => ['type' => 'integer'],
+                ],
+            ]),
+            $this->fn('manage_user_role', 'Update a SpectraOps dashboard user role between admin, operator, and viewer (audited).', [
+                'type' => 'object',
+                'properties' => [
+                    'user_id' => ['type' => 'integer'],
+                    'role'    => ['type' => 'string', 'enum' => ['admin', 'operator', 'viewer']],
+                ],
+                'required' => ['user_id', 'role'],
+            ]),
         ];
     }
 
@@ -319,7 +533,7 @@ class CommanderToolRegistry
 
     public function executeTool(string $toolName, array $args, int $sessionId = 0, int $userId = 1): array
     {
-        return match ($toolName) {
+        $result = match ($toolName) {
             'get_executive_pulse'       => $this->getExecutivePulse(),
             'inspect_fleet_deployments' => $this->inspectFleetDeployments((int)($args['limit'] ?? 15)),
             'list_pending_approvals'    => $this->listPendingApprovals((int)($args['limit'] ?? 20)),
@@ -356,8 +570,48 @@ class CommanderToolRegistry
             'delete_connection_channel' => $this->deleteConnectionChannel((int)($args['account_id'] ?? 0)),
             'purge_stale_records'       => $this->purgeStaleRecords(is_array($args['targets'] ?? null) ? $args['targets'] : []),
             'search_internet'           => $this->searchInternet((string)($args['query'] ?? '')),
+            // New full-control SpectraOps tools
+            'list_hotfix_incidents'     => $this->listHotfixIncidents($args),
+            'get_hotfix_details'        => $this->getHotfixDetails((int)($args['hotfix_id'] ?? 0)),
+            'approve_hotfix_patch'      => $this->approveHotfixPatch((int)($args['hotfix_id'] ?? 0), (string)($args['note'] ?? ''), $userId),
+            'reject_hotfix_patch'       => $this->rejectHotfixPatch((int)($args['hotfix_id'] ?? 0), (string)($args['note'] ?? ''), $userId),
+            'verify_hotfix_wave'        => $this->verifyHotfixWave((int)($args['hotfix_id'] ?? 0), $userId),
+            'advance_hotfix_stage'      => $this->advanceHotfixStage((int)($args['hotfix_id'] ?? 0), $userId),
+            'rollback_hotfix'           => $this->rollbackHotfix((int)($args['hotfix_id'] ?? 0), (string)($args['note'] ?? 'Rolled back by Friday'), $userId),
+            'list_error_logs'           => $this->listErrorLogs($args),
+            'resolve_error_log'         => $this->resolveErrorLog((int)($args['error_id'] ?? 0), (string)($args['resolved_by'] ?? 'Friday')),
+            'list_ai_agents'            => $this->listAiAgents(isset($args['department']) ? (string)$args['department'] : null),
+            'create_ai_agent'           => $this->createAiAgent($args),
+            'update_ai_agent'           => $this->updateAiAgent($args),
+            'update_ai_agent_model'     => $this->updateAiAgentModel($args),
+            'delete_ai_agent'           => $this->deleteAiAgent((string)($args['slug'] ?? '')),
+            'list_ai_models'            => $this->listAiModels(!empty($args['enabled_only'])),
+            'manage_ai_models'          => $this->manageAiModels($args),
+            'get_system_settings'       => $this->getSystemSettings(isset($args['key']) ? (string)$args['key'] : null),
+            'update_system_setting'     => $this->updateSystemSetting($args),
+            'list_licenses'             => $this->listLicenses($args),
+            'create_license'            => $this->createLicense($args),
+            'create_tenant'             => $this->createTenant($args),
+            'update_tenant'             => $this->updateTenant($args),
+            'list_users'                => $this->listUsers((int)($args['limit'] ?? 30)),
+            'manage_user_role'          => $this->manageUserRole((int)($args['user_id'] ?? 0), (string)($args['role'] ?? '')),
             default                     => ['ok' => false, 'error' => "Unknown tool: {$toolName}"],
         };
+
+        $mutatingTools = [
+            'approve_hotfix_patch', 'reject_hotfix_patch', 'verify_hotfix_wave', 'advance_hotfix_stage',
+            'rollback_hotfix', 'resolve_error_log', 'create_ai_agent', 'update_ai_agent',
+            'update_ai_agent_model', 'delete_ai_agent', 'manage_ai_models', 'update_system_setting',
+            'create_license', 'manage_client_license', 'create_tenant', 'update_tenant',
+            'manage_user_role', 'switch_commander_brain', 'delete_paired_device', 'delete_ticket',
+            'delete_error_log', 'delete_fleet_deployment', 'delete_license_or_order',
+            'delete_connection_channel', 'purge_stale_records',
+        ];
+        if (in_array($toolName, $mutatingTools, true)) {
+            $this->recordAdminAudit($toolName, $args, $result, $userId, $sessionId);
+        }
+
+        return $result;
     }
 
     public function getExecutivePulse(): array
@@ -719,7 +973,7 @@ class CommanderToolRegistry
         $now = $this->nowExpr();
         $this->pdo->prepare("UPDATE ai_agents SET model = ?, updated_at = {$now} WHERE slug = 'executive-commander'")
             ->execute([substr($model, 0, 120)]);
-        $provider = $model === 'auto' ? 'auto' : (str_starts_with($model, 'openrouter/') ? 'openrouter' : 'groq');
+        $provider = $model === 'auto' ? 'auto' : 'groq';
         return ['ok' => true, 'active_model' => $model, 'provider' => $provider];
     }
 
@@ -1208,6 +1462,481 @@ class CommanderToolRegistry
             'results' => array_slice($results, 0, 8),
             'count' => count($results),
         ];
+    }
+
+    // =========================================================================
+    // FULL SPECTRAOPS ADMINISTRATIVE CONTROL HANDLERS (AUDITED)
+    // =========================================================================
+
+    private function recordAdminAudit(string $toolName, array $args, array $result, int $userId, int $sessionId): void
+    {
+        try {
+            $driver = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+            if ($driver === 'sqlite') {
+                $this->pdo->exec("
+                    CREATE TABLE IF NOT EXISTS ai_commander_audit_logs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        tool_name TEXT NOT NULL,
+                        user_id INTEGER NOT NULL DEFAULT 1,
+                        session_id INTEGER NOT NULL DEFAULT 0,
+                        args_json TEXT,
+                        result_ok INTEGER NOT NULL DEFAULT 0,
+                        result_summary TEXT,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    )
+                ");
+            } else {
+                $this->pdo->exec("
+                    CREATE TABLE IF NOT EXISTS ai_commander_audit_logs (
+                        id INT AUTO_INCREMENT PRIMARY KEY,
+                        tool_name VARCHAR(100) NOT NULL,
+                        user_id INT NOT NULL DEFAULT 1,
+                        session_id INT NOT NULL DEFAULT 0,
+                        args_json TEXT,
+                        result_ok TINYINT(1) NOT NULL DEFAULT 0,
+                        result_summary TEXT,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                ");
+            }
+            $summary = substr((string)json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 0, 500);
+            $stmt = $this->pdo->prepare("
+                INSERT INTO ai_commander_audit_logs (tool_name, user_id, session_id, args_json, result_ok, result_summary, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, " . $this->nowExpr() . ")
+            ");
+            $stmt->execute([
+                $toolName,
+                $userId,
+                $sessionId,
+                json_encode($args, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                !empty($result['ok']) ? 1 : 0,
+                $summary,
+            ]);
+        } catch (\Throwable) {
+            // Audit logging must never crash the tool response
+        }
+    }
+
+    private function listHotfixIncidents(array $args): array
+    {
+        $limit = max(1, min(100, (int)($args['limit'] ?? 20)));
+        $status = trim((string)($args['status'] ?? ''));
+        if ($status !== '') {
+            $st = $this->pdo->prepare("
+                SELECT h.id, h.error_id, h.status, h.confidence, h.model, h.base_version,
+                       h.lines_added, h.lines_removed, h.created_at, h.updated_at,
+                       e.error_message, d.client_name
+                FROM central_hotfixes h
+                LEFT JOIN central_error_logs e ON h.error_id = e.id
+                LEFT JOIN central_deployments d ON h.deployment_id = d.id
+                WHERE h.status = ?
+                ORDER BY h.id DESC LIMIT {$limit}
+            ");
+            $st->execute([$status]);
+        } else {
+            $st = $this->pdo->query("
+                SELECT h.id, h.error_id, h.status, h.confidence, h.model, h.base_version,
+                       h.lines_added, h.lines_removed, h.created_at, h.updated_at,
+                       e.error_message, d.client_name
+                FROM central_hotfixes h
+                LEFT JOIN central_error_logs e ON h.error_id = e.id
+                LEFT JOIN central_deployments d ON h.deployment_id = d.id
+                ORDER BY h.id DESC LIMIT {$limit}
+            ");
+        }
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+        return ['ok' => true, 'count' => count($rows), 'incidents' => $rows];
+    }
+
+    private function getHotfixDetails(int $hotfixId): array
+    {
+        if ($hotfixId <= 0) return ['ok' => false, 'error' => 'Valid hotfix_id is required.'];
+        $svc = new HotfixService($this->pdo);
+        $hf = $svc->getHotfix($hotfixId);
+        if (!$hf) return ['ok' => false, 'error' => "Hotfix #{$hotfixId} not found."];
+        return [
+            'ok'      => true,
+            'hotfix'  => $hf,
+            'rollout' => $svc->getRolloutRows($hotfixId),
+            'audit'   => $svc->getAuditRows($hotfixId),
+        ];
+    }
+
+    private function approveHotfixPatch(int $hotfixId, string $note, int $userId): array
+    {
+        try {
+            $svc = new HotfixService($this->pdo);
+            $res = $svc->approveAndStartCanary($hotfixId, $userId, 'admin', trim($note) ?: 'Approved via Friday Executive Commander', true, '127.0.0.1');
+            return ['ok' => true] + $res;
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    private function rejectHotfixPatch(int $hotfixId, string $note, int $userId): array
+    {
+        try {
+            $svc = new HotfixService($this->pdo);
+            $svc->reject($hotfixId, $userId, 'admin', trim($note) ?: 'Rejected via Friday Executive Commander', '127.0.0.1');
+            return ['ok' => true, 'hotfix_id' => $hotfixId, 'status' => 'rejected'];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    private function verifyHotfixWave(int $hotfixId, int $userId): array
+    {
+        try {
+            $svc = new HotfixService($this->pdo);
+            $res = $svc->verifyActiveWave($hotfixId, $userId, 'admin', '127.0.0.1');
+            return ['ok' => true] + $res;
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    private function advanceHotfixStage(int $hotfixId, int $userId): array
+    {
+        try {
+            $svc = new HotfixService($this->pdo);
+            $res = $svc->advanceWave($hotfixId, $userId, 'admin', '127.0.0.1');
+            return ['ok' => true] + $res;
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    private function rollbackHotfix(int $hotfixId, string $note, int $userId): array
+    {
+        try {
+            $svc = new HotfixService($this->pdo);
+            $svc->rollback($hotfixId, $userId, trim($note) ?: 'Rolled back via Friday Executive Commander', false, '127.0.0.1');
+            return ['ok' => true, 'hotfix_id' => $hotfixId, 'status' => 'rolled_back'];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    private function listErrorLogs(array $args): array
+    {
+        $limit = max(1, min(100, (int)($args['limit'] ?? 20)));
+        $unresolvedOnly = !array_key_exists('unresolved_only', $args) || !empty($args['unresolved_only']);
+        $where = $unresolvedOnly ? 'WHERE (e.resolved = 0 OR e.resolved IS NULL)' : '';
+        $rows = $this->pdo->query("
+            SELECT e.id, e.deployment_id, d.client_name, e.error_level, e.error_message,
+                   e.file_path, e.line_number, e.occurrences, e.status, e.resolved, e.last_seen_at
+            FROM central_error_logs e
+            LEFT JOIN central_deployments d ON e.deployment_id = d.id
+            {$where}
+            ORDER BY e.id DESC LIMIT {$limit}
+        ")->fetchAll(PDO::FETCH_ASSOC);
+        return ['ok' => true, 'count' => count($rows), 'errors' => $rows];
+    }
+
+    private function resolveErrorLog(int $errorId, string $resolvedBy): array
+    {
+        if ($errorId <= 0) return ['ok' => false, 'error' => 'Valid error_id is required.'];
+        $now = $this->nowExpr();
+        $st = $this->pdo->prepare("UPDATE central_error_logs SET resolved = 1, status = 'resolved', resolved_by_version = ?, resolved_at = {$now} WHERE id = ?");
+        $st->execute([$resolvedBy !== '' ? $resolvedBy : 'Friday', $errorId]);
+        return ['ok' => $st->rowCount() > 0, 'error_id' => $errorId, 'status' => 'resolved'];
+    }
+
+    private function listAiAgents(?string $department): array
+    {
+        if ($department !== null && trim($department) !== '') {
+            $st = $this->pdo->prepare("SELECT id, slug, name, department, role_description, model, requires_approval, daily_token_limit, status, updated_at FROM ai_agents WHERE LOWER(department) = LOWER(?) ORDER BY id ASC");
+            $st->execute([trim($department)]);
+            $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+        } else {
+            $rows = $this->pdo->query("SELECT id, slug, name, department, role_description, model, requires_approval, daily_token_limit, status, updated_at FROM ai_agents ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        }
+        return ['ok' => true, 'count' => count($rows), 'agents' => $rows];
+    }
+
+    private function createAiAgent(array $args): array
+    {
+        $slug = trim(strtolower(preg_replace('/[^a-zA-Z0-9_-]+/', '-', (string)($args['slug'] ?? ''))));
+        $name = trim((string)($args['name'] ?? ''));
+        $dept = trim((string)($args['department'] ?? 'Operations'));
+        $model = trim((string)($args['model'] ?? 'openai/gpt-oss-120b'));
+        if ($slug === '' || $name === '') return ['ok' => false, 'error' => 'slug and name are required.'];
+        if (str_contains(strtolower($model), 'openrouter')) return ['ok' => false, 'error' => 'OpenRouter models are disabled. Use Groq, OpenAI, or Gemini.'];
+        $now = $this->nowExpr();
+        try {
+            $st = $this->pdo->prepare("
+                INSERT INTO ai_agents (slug, name, department, role_description, model, system_prompt, requires_approval, daily_token_limit, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', {$now}, {$now})
+            ");
+            $st->execute([
+                $slug,
+                $name,
+                $dept,
+                trim((string)($args['role_description'] ?? '')),
+                $model,
+                trim((string)($args['system_prompt'] ?? "You are {$name} in the {$dept} department.")),
+                !empty($args['requires_approval']) ? 1 : 0,
+                max(1000, (int)($args['daily_token_limit'] ?? 50000)),
+            ]);
+            return ['ok' => true, 'id' => (int)$this->pdo->lastInsertId(), 'slug' => $slug, 'model' => $model];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    private function updateAiAgent(array $args): array
+    {
+        $slug = trim((string)($args['slug'] ?? ''));
+        if ($slug === '') return ['ok' => false, 'error' => 'slug is required.'];
+        $fields = [];
+        $vals = [];
+        foreach (['name', 'department', 'role_description', 'system_prompt', 'status'] as $col) {
+            if (isset($args[$col]) && $args[$col] !== '') {
+                $fields[] = "{$col} = ?";
+                $vals[] = trim((string)$args[$col]);
+            }
+        }
+        if (array_key_exists('requires_approval', $args)) {
+            $fields[] = "requires_approval = ?";
+            $vals[] = !empty($args['requires_approval']) ? 1 : 0;
+        }
+        if (isset($args['daily_token_limit'])) {
+            $fields[] = "daily_token_limit = ?";
+            $vals[] = max(1000, (int)$args['daily_token_limit']);
+        }
+        if (empty($fields)) return ['ok' => false, 'error' => 'No updatable fields provided.'];
+        $fields[] = "updated_at = " . $this->nowExpr();
+        $vals[] = $slug;
+        $st = $this->pdo->prepare("UPDATE ai_agents SET " . implode(', ', $fields) . " WHERE slug = ?");
+        $st->execute($vals);
+        return ['ok' => $st->rowCount() > 0, 'slug' => $slug, 'updated_rows' => $st->rowCount()];
+    }
+
+    private function updateAiAgentModel(array $args): array
+    {
+        $model = trim((string)($args['model'] ?? ''));
+        if ($model === '') return ['ok' => false, 'error' => 'model is required.'];
+        if (str_contains(strtolower($model), 'openrouter')) return ['ok' => false, 'error' => 'OpenRouter models are disabled. Use Groq, OpenAI, Gemini, or auto.'];
+        $now = $this->nowExpr();
+        $slug = trim((string)($args['slug'] ?? ''));
+        $dept = trim((string)($args['department'] ?? ''));
+        if ($slug !== '') {
+            $st = $this->pdo->prepare("UPDATE ai_agents SET model = ?, updated_at = {$now} WHERE slug = ?");
+            $st->execute([$model, $slug]);
+            return ['ok' => $st->rowCount() > 0, 'slug' => $slug, 'model' => $model, 'updated_rows' => $st->rowCount()];
+        }
+        if ($dept !== '') {
+            $st = $this->pdo->prepare("UPDATE ai_agents SET model = ?, updated_at = {$now} WHERE LOWER(department) = LOWER(?)");
+            $st->execute([$model, $dept]);
+            return ['ok' => $st->rowCount() > 0, 'department' => $dept, 'model' => $model, 'updated_rows' => $st->rowCount()];
+        }
+        return ['ok' => false, 'error' => 'Provide either slug or department.'];
+    }
+
+    private function deleteAiAgent(string $slug): array
+    {
+        $slug = trim($slug);
+        if ($slug === '') return ['ok' => false, 'error' => 'slug is required.'];
+        if ($slug === 'executive-commander') return ['ok' => false, 'error' => 'Cannot delete the Executive Commander (Friday).'];
+        $st = $this->pdo->prepare("DELETE FROM ai_agents WHERE slug = ?");
+        $st->execute([$slug]);
+        return ['ok' => $st->rowCount() > 0, 'slug' => $slug, 'deleted' => $st->rowCount()];
+    }
+
+    private function listAiModels(bool $enabledOnly): array
+    {
+        $where = $enabledOnly ? 'WHERE is_enabled = 1' : '';
+        $rows = $this->pdo->query("SELECT id, model_key, display_name, provider, tier, is_enabled, is_builtin, priority, notes FROM ai_commander_models {$where} ORDER BY priority DESC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        return ['ok' => true, 'count' => count($rows), 'models' => $rows];
+    }
+
+    private function manageAiModels(array $args): array
+    {
+        $action = strtolower(trim((string)($args['action'] ?? '')));
+        $modelKey = trim((string)($args['model_key'] ?? ''));
+        if ($modelKey === '') return ['ok' => false, 'error' => 'model_key is required.'];
+        if (str_contains(strtolower($modelKey), 'openrouter')) return ['ok' => false, 'error' => 'OpenRouter models are not permitted.'];
+        $now = $this->nowExpr();
+
+        if ($action === 'enable' || $action === 'disable') {
+            $flag = $action === 'enable' ? 1 : 0;
+            $st = $this->pdo->prepare("UPDATE ai_commander_models SET is_enabled = ?, updated_at = {$now} WHERE model_key = ?");
+            $st->execute([$flag, $modelKey]);
+            return ['ok' => $st->rowCount() > 0, 'model_key' => $modelKey, 'is_enabled' => $flag];
+        }
+        if ($action === 'delete') {
+            $st = $this->pdo->prepare("DELETE FROM ai_commander_models WHERE model_key = ?");
+            $st->execute([$modelKey]);
+            return ['ok' => $st->rowCount() > 0, 'model_key' => $modelKey, 'deleted' => $st->rowCount()];
+        }
+        if ($action === 'add') {
+            $provider = strtolower(trim((string)($args['provider'] ?? 'groq')));
+            if (!in_array($provider, ['groq', 'openai', 'gemini'], true)) {
+                return ['ok' => false, 'error' => 'provider must be groq, openai, or gemini.'];
+            }
+            $tier = strtolower(trim((string)($args['tier'] ?? 'balanced')));
+            if (!in_array($tier, ['fast', 'balanced', 'reasoning', 'coding'], true)) {
+                $tier = 'balanced';
+            }
+            $display = trim((string)($args['display_name'] ?? $modelKey));
+            $prio = (int)($args['priority'] ?? 90);
+            try {
+                $st = $this->pdo->prepare("
+                    INSERT INTO ai_commander_models (model_key, display_name, provider, tier, is_enabled, is_builtin, priority, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, 1, 0, ?, {$now}, {$now})
+                ");
+                $st->execute([$modelKey, $display, $provider, $tier, $prio]);
+                return ['ok' => true, 'model_key' => $modelKey, 'provider' => $provider, 'tier' => $tier];
+            } catch (\Throwable $e) {
+                return ['ok' => false, 'error' => $e->getMessage()];
+            }
+        }
+        return ['ok' => false, 'error' => "Invalid action: {$action}"];
+    }
+
+    private function getSystemSettings(?string $keyFilter): array
+    {
+        $activeBrain = (string)($this->pdo->query("SELECT model FROM ai_agents WHERE slug = 'executive-commander' LIMIT 1")->fetchColumn() ?: 'auto');
+        $providers = [
+            'groq_configured'   => trim((string)(getenv('GROQ_API_KEY') ?: '')) !== '',
+            'openai_configured' => trim((string)(getenv('OPENAI_API_KEY') ?: '')) !== '',
+            'gemini_configured' => trim((string)(getenv('GEMINI_API_KEY') ?: '')) !== '',
+        ];
+        if ($keyFilter !== null && trim($keyFilter) !== '') {
+            $st = $this->pdo->prepare("SELECT entity_key, summary, category, updated_at FROM ai_persistent_memory WHERE scope = 'system_setting' AND entity_key LIKE ? ORDER BY entity_key ASC");
+            $st->execute(['%' . trim($keyFilter) . '%']);
+        } else {
+            $st = $this->pdo->query("SELECT entity_key, summary, category, updated_at FROM ai_persistent_memory WHERE scope = 'system_setting' ORDER BY entity_key ASC");
+        }
+        return [
+            'ok'           => true,
+            'active_brain' => $activeBrain,
+            'providers'    => $providers,
+            'settings'     => $st->fetchAll(PDO::FETCH_ASSOC),
+        ];
+    }
+
+    private function updateSystemSetting(array $args): array
+    {
+        $key = trim((string)($args['setting_key'] ?? ''));
+        $val = (string)($args['value'] ?? '');
+        if ($key === '') return ['ok' => false, 'error' => 'setting_key is required.'];
+        if (preg_match('/(api_key|password|secret|private_key)/i', $key)) {
+            return ['ok' => false, 'error' => 'Refusing to overwrite raw secrets via system setting tool.'];
+        }
+        return $this->savePersistentMemory([
+            'scope'      => 'system_setting',
+            'category'   => 'operations_rules',
+            'entity_key' => $key,
+            'summary'    => $val . (!empty($args['description']) ? ' — ' . trim((string)$args['description']) : ''),
+            'importance' => 4,
+            'is_core'    => false,
+        ], 0);
+    }
+
+    private function listLicenses(array $args): array
+    {
+        $limit = max(1, min(100, (int)($args['limit'] ?? 25)));
+        $status = trim((string)($args['status'] ?? ''));
+        if ($status !== '') {
+            $st = $this->pdo->prepare("SELECT id, product_id, license_key, client_name, client_email, license_type, max_seats, expires_at, status FROM central_licenses WHERE status = ? ORDER BY id DESC LIMIT {$limit}");
+            $st->execute([$status]);
+        } else {
+            $st = $this->pdo->query("SELECT id, product_id, license_key, client_name, client_email, license_type, max_seats, expires_at, status FROM central_licenses ORDER BY id DESC LIMIT {$limit}");
+        }
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+        return ['ok' => true, 'count' => count($rows), 'licenses' => $rows];
+    }
+
+    private function createLicense(array $args): array
+    {
+        $clientName = trim((string)($args['client_name'] ?? ''));
+        if ($clientName === '') return ['ok' => false, 'error' => 'client_name is required.'];
+        $productId = max(1, (int)($args['product_id'] ?? 1));
+        $email = trim((string)($args['client_email'] ?? ''));
+        $type = trim((string)($args['license_type'] ?? 'standard'));
+        $maxSeats = max(1, (int)($args['max_seats'] ?? 5));
+        $days = max(1, (int)($args['days_valid'] ?? 365));
+        $key = 'SO-' . strtoupper(bin2hex(random_bytes(4))) . '-' . strtoupper(bin2hex(random_bytes(4)));
+        $expiresAt = gmdate('Y-m-d H:i:s', time() + ($days * 86400));
+        $now = $this->nowExpr();
+        try {
+            $st = $this->pdo->prepare("
+                INSERT INTO central_licenses (product_id, license_key, client_name, client_email, license_type, max_seats, expires_at, status, created_at, issued_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'active', {$now}, {$now})
+            ");
+            $st->execute([$productId, $key, $clientName, $email, $type, $maxSeats, $expiresAt]);
+            return ['ok' => true, 'id' => (int)$this->pdo->lastInsertId(), 'license_key' => $key, 'expires_at' => $expiresAt];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    private function createTenant(array $args): array
+    {
+        $name = trim((string)($args['client_name'] ?? ''));
+        $domain = trim((string)($args['deployment_domain'] ?? ''));
+        if ($name === '' || $domain === '') return ['ok' => false, 'error' => 'client_name and deployment_domain are required.'];
+        $productId = max(1, (int)($args['product_id'] ?? 1));
+        $env = trim((string)($args['environment'] ?? 'production'));
+        $ver = trim((string)($args['current_version'] ?? '1.0.0'));
+        $token = bin2hex(random_bytes(16));
+        $hash = hash('sha256', $token);
+        $preview = substr($token, 0, 8);
+        $now = $this->nowExpr();
+        try {
+            $st = $this->pdo->prepare("
+                INSERT INTO central_deployments (product_id, client_name, deployment_domain, environment, api_ingest_token_hash, token_preview, current_version, status, is_active, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 1, {$now}, {$now})
+            ");
+            $st->execute([$productId, $name, $domain, $env, $hash, $preview, $ver]);
+            return ['ok' => true, 'deployment_id' => (int)$this->pdo->lastInsertId(), 'client_name' => $name, 'domain' => $domain, 'token_preview' => $preview];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    private function updateTenant(array $args): array
+    {
+        $depId = (int)($args['deployment_id'] ?? 0);
+        if ($depId <= 0) return ['ok' => false, 'error' => 'deployment_id is required.'];
+        $fields = [];
+        $vals = [];
+        foreach (['client_name', 'deployment_domain', 'environment', 'current_version', 'status'] as $col) {
+            if (isset($args[$col]) && trim((string)$args[$col]) !== '') {
+                $fields[] = "{$col} = ?";
+                $vals[] = trim((string)$args[$col]);
+            }
+        }
+        if (array_key_exists('is_active', $args)) {
+            $fields[] = "is_active = ?";
+            $vals[] = !empty($args['is_active']) ? 1 : 0;
+        }
+        if (empty($fields)) return ['ok' => false, 'error' => 'No updatable fields provided.'];
+        $fields[] = "updated_at = " . $this->nowExpr();
+        $vals[] = $depId;
+        $st = $this->pdo->prepare("UPDATE central_deployments SET " . implode(', ', $fields) . " WHERE id = ?");
+        $st->execute($vals);
+        return ['ok' => $st->rowCount() > 0, 'deployment_id' => $depId, 'updated_rows' => $st->rowCount()];
+    }
+
+    private function listUsers(int $limit): array
+    {
+        $limit = max(1, min(100, $limit));
+        $rows = $this->pdo->query("SELECT id, name, email, role, created_at, updated_at FROM central_users ORDER BY id ASC LIMIT {$limit}")->fetchAll(PDO::FETCH_ASSOC);
+        return ['ok' => true, 'count' => count($rows), 'users' => $rows];
+    }
+
+    private function manageUserRole(int $userId, string $role): array
+    {
+        $role = strtolower(trim($role));
+        if ($userId <= 0 || !in_array($role, ['admin', 'operator', 'viewer'], true)) {
+            return ['ok' => false, 'error' => 'Valid user_id and role (admin, operator, viewer) are required.'];
+        }
+        $now = $this->nowExpr();
+        $st = $this->pdo->prepare("UPDATE central_users SET role = ?, updated_at = {$now} WHERE id = ?");
+        $st->execute([$role, $userId]);
+        return ['ok' => $st->rowCount() > 0, 'user_id' => $userId, 'role' => $role];
     }
 
     private function nowExpr(): string

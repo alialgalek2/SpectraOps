@@ -245,6 +245,12 @@ class HotfixView
                     <div>Nothing is pushed until you approve. The patch is a signed package, reviewed by you, never applied by the AI directly.</div>
                   </div>
                   <?php if ($isAdmin && $status === 'needs_review'): ?>
+                    <?php if ($hasFailedCheck): ?>
+                      <div class="alert alert-danger" style="margin-bottom:8px;">
+                        <?= so_icon('triangle-alert') ?>
+                        <div>One or more safety checks failed. Approval is locked until you regenerate a clean patch or reject this incident.</div>
+                      </div>
+                    <?php endif; ?>
                     <form method="post" action="dashboard.php?page=hotfix&id=<?= $hfId ?>" class="stack" style="gap:10px">
                       <input type="hidden" name="action" value="hotfix_approve">
                       <input type="hidden" name="hotfix_id" value="<?= $hfId ?>">
@@ -255,26 +261,51 @@ class HotfixView
                         <label for="hf-note">Note for the audit log</label>
                         <textarea class="textarea" id="hf-note" name="note" placeholder="Why this is safe to ship" required></textarea>
                       </div>
-                      <button type="submit" id="hf-approve-btn" class="btn btn-primary" disabled <?= $hasFailedCheck ? 'data-blocked="1"' : '' ?>><?= so_icon('upload') ?>Approve and start canary</button>
+                      <button type="submit" id="hf-approve-btn" class="btn btn-primary" disabled <?= $hasFailedCheck ? 'data-blocked="1"' : '' ?>><?= so_icon('upload') ?>Approve Patch (Proceed to Stage Rollout)</button>
+                      <?php if (!$hasFailedCheck): ?>
+                        <div class="cell-sub">Check the confirmation box and enter an audit note to unlock approval.</div>
+                      <?php endif; ?>
                     </form>
                     <form method="post" action="dashboard.php?page=hotfix&id=<?= $hfId ?>">
                       <input type="hidden" name="action" value="hotfix_redraft">
                       <input type="hidden" name="hotfix_id" value="<?= $hfId ?>">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
-                      <button type="submit" class="btn"><?= so_icon('refresh-cw') ?>Ask for another fix</button>
+                      <button type="submit" class="btn"><?= so_icon('refresh-cw') ?>Regenerate Patch</button>
                     </form>
                     <form method="post" action="dashboard.php?page=hotfix&id=<?= $hfId ?>">
                       <input type="hidden" name="action" value="hotfix_reject">
                       <input type="hidden" name="hotfix_id" value="<?= $hfId ?>">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
-                      <button type="submit" class="btn btn-ghost">Reject</button>
+                      <button type="submit" class="btn btn-ghost">Reject / Close</button>
                     </form>
-                  <?php elseif ($isAdmin && in_array($status, ['rolling_out', 'verifying'], true)): ?>
+                  <?php elseif ($isAdmin && in_array($status, ['approved', 'rolling_out', 'verifying'], true)): ?>
+                    <?php
+                      $hasUnverifiedRows = empty($rolloutRows);
+                      foreach ($rolloutRows as $rCheck) {
+                          if (($rCheck['state'] ?? '') !== 'verified') {
+                              $hasUnverifiedRows = true;
+                              break;
+                          }
+                      }
+                    ?>
+                    <p class="dim" style="margin-bottom:8px;">
+                      <?= $status === 'verifying'
+                          ? '<strong>Stage 5 — Verify:</strong> Active wave passed checks. Verify the next wave or finish shipping.'
+                          : '<strong>Stage 4 — Staged rollout:</strong> Run verification on the active wave to unlock Stage 5 and ship.' ?>
+                    </p>
+                    <?php if ($hasUnverifiedRows): ?>
+                      <form method="post" action="dashboard.php?page=hotfix&id=<?= $hfId ?>">
+                        <input type="hidden" name="action" value="hotfix_verify">
+                        <input type="hidden" name="hotfix_id" value="<?= $hfId ?>">
+                        <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                        <button type="submit" class="btn btn-primary"><?= so_icon('circle-check') ?>Verify Active Wave &amp; Advance</button>
+                      </form>
+                    <?php endif; ?>
                     <form method="post" action="dashboard.php?page=hotfix&id=<?= $hfId ?>">
                       <input type="hidden" name="action" value="hotfix_advance">
                       <input type="hidden" name="hotfix_id" value="<?= $hfId ?>">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
-                      <button type="submit" class="btn btn-primary"><?= so_icon('arrow-up-right') ?>Advance wave</button>
+                      <button type="submit" class="btn <?= $hasUnverifiedRows ? '' : 'btn-primary' ?>"><?= so_icon('arrow-up-right') ?>Advance wave</button>
                     </form>
                     <form method="post" action="dashboard.php?page=hotfix&id=<?= $hfId ?>">
                       <input type="hidden" name="action" value="hotfix_rollback">
@@ -282,6 +313,20 @@ class HotfixView
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
                       <input type="hidden" name="note" value="Manual rollback triggered from console">
                       <button type="submit" class="btn btn-danger"><?= so_icon('rotate-cw') ?>Roll back rollout</button>
+                    </form>
+                  <?php elseif ($isAdmin && in_array($status, ['failed', 'no_fix'], true)): ?>
+                    <p class="dim" style="margin-bottom:8px;">Current state: <strong><?= so_e($status) ?></strong>. You can regenerate a new patch or close this incident.</p>
+                    <form method="post" action="dashboard.php?page=hotfix&id=<?= $hfId ?>">
+                      <input type="hidden" name="action" value="hotfix_redraft">
+                      <input type="hidden" name="hotfix_id" value="<?= $hfId ?>">
+                      <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                      <button type="submit" class="btn btn-primary"><?= so_icon('refresh-cw') ?>Regenerate Patch</button>
+                    </form>
+                    <form method="post" action="dashboard.php?page=hotfix&id=<?= $hfId ?>">
+                      <input type="hidden" name="action" value="hotfix_reject">
+                      <input type="hidden" name="hotfix_id" value="<?= $hfId ?>">
+                      <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                      <button type="submit" class="btn btn-ghost">Reject / Close</button>
                     </form>
                   <?php else: ?>
                     <p class="dim">Current state: <strong><?= so_e($status) ?></strong><?= !$isAdmin ? ' (administrator required for actions)' : '' ?>.</p>

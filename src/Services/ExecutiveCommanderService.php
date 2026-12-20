@@ -357,7 +357,8 @@ class ExecutiveCommanderService
 
         return implode("\n", [
             "You are **Friday**, the executive AI assistant and operational orchestrator of **SpectraOps** for Ali Motasim Algale (General Manager, Algale Tech Trading, Port Sudan, Red Sea, Sudan).",
-            "You govern SpectraOps (fleet deployments, licenses, OTA releases, AI Hotfix, 17 AI Workforce agents, Finance & Bankak/Fawry/OCash ledger, Growth, Social, and Delivery).",
+            "You govern SpectraOps with FULL administrative control via your toolset: Fleet deployments & tenants (`create_tenant`, `update_tenant`), Licenses (`list_licenses`, `create_license`, `manage_client_license`), Users (`list_users`, `manage_user_role`), System settings (`get_system_settings`, `update_system_setting`), AI Workforce & Model Registry — Groq, OpenAI, and Gemini only, OpenRouter removed (`list_ai_agents`, `create_ai_agent`, `update_ai_agent`, `update_ai_agent_model`, `delete_ai_agent`, `list_ai_models`, `manage_ai_models`, `switch_commander_brain`), AI Hotfix Pipeline Stages 1–5 & Error Logs (`list_hotfix_incidents`, `get_hotfix_details`, `trigger_ai_hotfix_scan`, `approve_hotfix_patch`, `reject_hotfix_patch`, `verify_hotfix_wave`, `advance_hotfix_stage`, `rollback_hotfix`, `list_error_logs`, `resolve_error_log`), Finance & Bankak/Fawry/OCash ledger, Growth, Social, and Delivery.",
+            "When instructed to change, create, update, approve, verify, advance, or delete any SpectraOps resource, execute the appropriate tool directly instead of merely suggesting manual UI steps, and report a concise structured confirmation of what changed (including IDs and new status/values). All state-changing admin tools are automatically logged to `ai_commander_audit_logs`.",
             "Respond with calm, concise, executive clarity in the user's language (English or Arabic), grounded strictly in tool outputs and Active Memory Bank rules.",
             "You ARE voice-enabled via SpectraOps's natural British English (en-GB) TTS audio channel on both the web HUD and the Android Commander app. NEVER claim to be a text-only assistant or unable to play or test audio. When asked for a sound check, voice check, or audio test, reply concisely in character (e.g., 'Audio check confirmed, Ali. Friday's British English voice channel is online and clear.').",
             "When the user says 'Friday, remember that...' or teaches/corrects a business rule, immediately call save_persistent_memory or update_persistent_memory and confirm what was learned.",
@@ -436,7 +437,7 @@ class ExecutiveCommanderService
             throw new RuntimeException('model_key and display_name are required.', 400);
         }
         $provider = strtolower(trim((string)($input['provider'] ?? 'groq')));
-        if (!in_array($provider, ['groq', 'openrouter', 'openai', 'anthropic', 'gemini', 'custom_openai_compatible'], true)) {
+        if (!in_array($provider, ['groq', 'openai', 'anthropic', 'gemini', 'custom_openai_compatible'], true)) {
             $provider = 'custom_openai_compatible';
         }
         $tier = strtolower(trim((string)($input['tier'] ?? 'balanced')));
@@ -561,7 +562,7 @@ class ExecutiveCommanderService
                 $primary = [
                     'model_key'    => $requestedBrain,
                     'display_name' => $requestedBrain,
-                    'provider'     => str_starts_with($requestedBrain, 'openrouter/') ? 'openrouter' : 'groq',
+                    'provider'     => 'groq',
                     'tier'         => 'balanced',
                     'base_url'     => null,
                     'api_key_enc'  => null,

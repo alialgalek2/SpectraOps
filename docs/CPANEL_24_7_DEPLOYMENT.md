@@ -12,7 +12,7 @@ status: "active"
 1. Deploy `main` via GitHub Actions FTP sync or cPanel Git/File Manager.
 2. Verify `.env` at the project root contains production MySQL credentials (`DB_CONNECTION=mysql`) and:
    - `GROQ_API_KEY` & `DEFAULT_GROQ_MODEL=openai/gpt-oss-120b`
-   - `OPENROUTER_API_KEY` & `OPENROUTER_FALLBACK_MODEL=google/gemma-4-27b-it:free` (automatic 429 fallback)
+   - `OPENAI_API_KEY` (optional GPT-4o / GPT-4o Mini models) & `GEMINI_API_KEY` / `GEMINI_MODEL=gemini-3.8-flash`
    - `SPECTRA_WORKER_KEY` (64-char hex) & `APP_KEY` (for AES-256-CBC social token encryption)
    - `SPECTRA_BASE_URL=https://spectraops.algaletech.com/public`
    - Corporate Email (`info@algaletech.com`): `IMAP_HOST`, `IMAP_PORT=993`, `IMAP_USER=info@algaletech.com`, `IMAP_PASS`, `SMTP_HOST`, `SMTP_PORT=587`

@@ -1299,8 +1299,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && in_array
     exit;
 }
 
-// Action: AI Hotfix actions (draft, approve, reject, advance, rollback, redraft)
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['hotfix_draft', 'hotfix_approve', 'hotfix_reject', 'hotfix_advance', 'hotfix_rollback', 'hotfix_redraft'], true)) {
+// Action: AI Hotfix actions (draft, approve, reject, verify, advance, rollback, redraft)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['hotfix_draft', 'hotfix_approve', 'hotfix_reject', 'hotfix_verify', 'hotfix_advance', 'hotfix_rollback', 'hotfix_redraft'], true)) {
     $hfAction = (string)$_POST['action'];
     $hfService = new HotfixService($pdo);
     $uid = (int)($_SESSION['fleet_user_id'] ?? 0);
@@ -1338,6 +1338,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
         } elseif ($hfAction === 'hotfix_reject') {
             $hfService->reject($hfId, $uid, $uRole, trim((string)($_POST['note'] ?? '')), $ip);
             $_SESSION['flash_feedback'] = ['msg' => "Hotfix #{$hfId} rejected.", 'type' => 'info'];
+        } elseif ($hfAction === 'hotfix_verify') {
+            $res = $hfService->verifyActiveWave($hfId, $uid, $uRole, $ip);
+            $vMsg = $res['status'] === 'shipped'
+                ? "Hotfix #{$hfId} verified and shipped — all waves complete."
+                : "Hotfix #{$hfId} verified {$res['verified_wave']} ({$res['verified_count']} deployment(s)); ready for {$res['wave']}.";
+            $_SESSION['flash_feedback'] = ['msg' => $vMsg, 'type' => 'success'];
         } elseif ($hfAction === 'hotfix_advance') {
             $res = $hfService->advanceWave($hfId, $uid, $uRole, $ip);
             $_SESSION['flash_feedback'] = ['msg' => "Hotfix #{$hfId} advanced ({$res['status']}).", 'type' => 'success'];
@@ -1680,7 +1686,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_starts_with((string)($_POST['ac
             $soc = new SocialMediaService($pdo);
             $res = $soc->updateEnvSettings([
                 'GROQ_API_KEY'              => $_POST['groq_api_key'] ?? '',
-                'OPENROUTER_API_KEY'        => $_POST['openrouter_api_key'] ?? '',
                 'TELEGRAM_BOT_TOKEN'        => $_POST['telegram_bot_token'] ?? '',
                 'TELEGRAM_WEBHOOK_SECRET'   => $_POST['telegram_webhook_secret'] ?? '',
                 'WHATSAPP_PHONE_NUMBER_ID'  => $_POST['whatsapp_phone_number_id'] ?? '',
@@ -2658,7 +2663,6 @@ try {
             'WHATSAPP_PHONE_ID_VAL'     => (string)(getenv('WHATSAPP_PHONE_NUMBER_ID') ?: ''),
             'WPVIBE_URL_VAL'            => (string)(getenv('WPVIBE_WEBHOOK_URL') ?: ''),
             'GROQ_API_KEY'              => trim((string)(getenv('GROQ_API_KEY') ?: '')) !== '' && getenv('GROQ_API_KEY') !== 'your-groq-api-key-here',
-            'OPENROUTER_API_KEY'        => trim((string)(getenv('OPENROUTER_API_KEY') ?: '')) !== '',
             'TELEGRAM_BOT_TOKEN'        => trim((string)(getenv('TELEGRAM_BOT_TOKEN') ?: '')) !== '',
             'TELEGRAM_WEBHOOK_SECRET'   => trim((string)(getenv('TELEGRAM_WEBHOOK_SECRET') ?: '')) !== '',
             'META_WEBHOOK_VERIFY_TOKEN' => trim((string)(getenv('META_WEBHOOK_VERIFY_TOKEN') ?: '')) !== '',
@@ -4247,8 +4251,7 @@ if ($filterStatus !== 'all') {
               <option value="qwen/qwen3.8-27b">Qwen 3.8 27B (Bilingual Arabic/English &amp; Proposals)</option>
               <option value="openai/gpt-oss-20b">OpenAI GPT-OSS 20B (Ultra-Fast Summaries &amp; Briefings)</option>
               <option value="llama-3.3-70b-versatile">Llama 3.3 70B Versatile</option>
-              <option value="openrouter/google/gemma-4-27b-it:free">OpenRouter · Gemma 4 27B (Free)</option>
-              <option value="openrouter/qwen/qwen-2.5-72b-instruct:free">OpenRouter · Qwen 2.5 72B (Free)</option>
+              <option value="gemini-3.8-flash">Gemini 3.8 Flash (Fast, Multimodal)</option>
             </select>
           </div>
           <div class="field">

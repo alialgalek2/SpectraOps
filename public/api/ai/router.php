@@ -522,7 +522,6 @@ try {
         $soc = new SocialMediaService($pdo);
         $res = $soc->updateEnvSettings([
             'GROQ_API_KEY'              => $input['groq_api_key'] ?? '',
-            'OPENROUTER_API_KEY'        => $input['openrouter_api_key'] ?? '',
             'TELEGRAM_BOT_TOKEN'        => $input['telegram_bot_token'] ?? '',
             'TELEGRAM_WEBHOOK_SECRET'   => $input['telegram_webhook_secret'] ?? '',
             'WHATSAPP_PHONE_NUMBER_ID'  => $input['whatsapp_phone_number_id'] ?? '',
