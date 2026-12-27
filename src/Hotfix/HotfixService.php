@@ -800,31 +800,37 @@ class HotfixService
     private function runSafetyChecks(string $tempDir, array $changedFiles, int $added, int $removed, array $combinedDiff): array
     {
         $checks = [];
-        $phpBin = PHP_BINARY ?: 'php';
+        $phpBin = $this->resolveCliPhpBinary();
+        $canExec = $this->isExecAvailable();
 
         // 1. php -l on every changed PHP file
         $t0 = microtime(true);
-        $lintOk = true;
+        $lintStatus = 'pass';
         $lintDetail = count($changedFiles) . ' file(s)';
-        foreach ($changedFiles as $rel) {
-            if (!str_ends_with(strtolower($rel), '.php')) {
-                continue;
-            }
-            $full = $tempDir . '/' . $rel;
-            $cmd = escapeshellarg($phpBin) . ' -l ' . escapeshellarg($full) . ' 2>&1';
-            $out = [];
-            $code = 0;
-            @exec($cmd, $out, $code);
-            if ($code !== 0) {
-                $lintOk = false;
-                $lintDetail = $rel . ': ' . implode(' ', $out);
-                break;
+        if (!$canExec || $phpBin === null) {
+            $lintStatus = 'warn';
+            $lintDetail = 'CLI php -l unavailable in this hosting environment';
+        } else {
+            foreach ($changedFiles as $rel) {
+                if (!str_ends_with(strtolower($rel), '.php')) {
+                    continue;
+                }
+                $full = $tempDir . '/' . $rel;
+                $cmd = escapeshellarg($phpBin) . ' -l ' . escapeshellarg($full) . ' 2>&1';
+                $out = [];
+                $code = 0;
+                @exec($cmd, $out, $code);
+                if ($code !== 0) {
+                    $lintStatus = 'fail';
+                    $lintDetail = $rel . ': ' . implode(' ', $out);
+                    break;
+                }
             }
         }
         $checks[] = [
             'name'     => 'Syntax check passes',
-            'status'   => $lintOk ? 'pass' : 'fail',
-            'detail'   => 'php -l on ' . $lintDetail,
+            'status'   => $lintStatus,
+            'detail'   => ($lintStatus === 'warn' ? '' : 'php -l on ') . $lintDetail,
             'duration' => round(microtime(true) - $t0, 2) . ' s',
         ];
 
@@ -932,6 +938,109 @@ class HotfixService
         ];
 
         return [$pkgPath, $sha256, $signature, $check];
+    }
+
+    /**
+     * Dispatch hotfix drafting in background CLI if available, or synchronously in-process
+     * when running under cPanel/lsphp/php-fpm or disabled exec().
+     */
+    public function dispatchDraftWorker(int $errorId, int $hotfixId, ?int $userId = null): string
+    {
+        $worker = dirname(__DIR__, 2) . '/bin/hotfix-draft.php';
+        $phpBin = $this->resolveCliPhpBinary();
+
+        if ($phpBin !== null && $this->isExecAvailable() && is_file($worker)) {
+            if (strncasecmp(PHP_OS, 'WIN', 3) === 0) {
+                $disabled = array_map('trim', explode(',', strtolower((string)ini_get('disable_functions'))));
+                if (function_exists('popen') && !in_array('popen', $disabled, true)) {
+                    @pclose(@popen("start /B \"\" \"{$phpBin}\" \"{$worker}\" --error-id={$errorId} --hotfix-id={$hotfixId} --user-id=" . (int)$userId . " > NUL 2>&1", 'r'));
+                    return 'background';
+                }
+            } else {
+                @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($worker) . " --error-id={$errorId} --hotfix-id={$hotfixId} --user-id=" . (int)$userId . ' > /dev/null 2>&1 &');
+                return 'background';
+            }
+        }
+
+        // Synchronous fallback for shared/cPanel hosting where CLI spawn is unavailable
+        @set_time_limit(120);
+        try {
+            $this->draftFromError($errorId, $userId ?: null, $hotfixId);
+        } catch (\Throwable $e) {
+            $this->pdo->prepare("UPDATE central_hotfixes SET status = 'failed', diagnosis = ?, updated_at = " . $this->nowExpr() . " WHERE id = ?")
+                ->execute(['Drafting failed: ' . $e->getMessage(), $hotfixId]);
+        }
+        return 'sync';
+    }
+
+    /**
+     * Recover a hotfix stuck in 'drafting' (e.g., background worker failed on cPanel)
+     * if it has been idle for >= $staleSeconds.
+     */
+    public function recoverStaleDraft(int $hotfixId, int $staleSeconds = 45): ?array
+    {
+        $hf = $this->getHotfix($hotfixId);
+        if (!$hf || ($hf['status'] ?? '') !== 'drafting') {
+            return $hf;
+        }
+
+        $updatedAt = (string)($hf['updated_at'] ?? '');
+        $ts = $updatedAt !== '' ? @strtotime($updatedAt . ' UTC') : false;
+        if ($ts !== false && (time() - $ts) < $staleSeconds) {
+            return $hf;
+        }
+
+        // Claim recovery by bumping updated_at so concurrent polls don't duplicate work
+        $this->pdo->prepare("UPDATE central_hotfixes SET updated_at = " . $this->nowExpr() . " WHERE id = ? AND status = 'drafting'")
+            ->execute([$hotfixId]);
+
+        @set_time_limit(120);
+        try {
+            $uid = !empty($hf['triggered_by_user_id']) ? (int)$hf['triggered_by_user_id'] : null;
+            $this->draftFromError((int)$hf['error_id'], $uid, $hotfixId);
+        } catch (\Throwable $e) {
+            $this->pdo->prepare("UPDATE central_hotfixes SET status = 'failed', diagnosis = ?, updated_at = " . $this->nowExpr() . " WHERE id = ?")
+                ->execute(['Drafting failed: ' . $e->getMessage(), $hotfixId]);
+        }
+
+        return $this->getHotfix($hotfixId);
+    }
+
+    private function isExecAvailable(): bool
+    {
+        if (!function_exists('exec')) {
+            return false;
+        }
+        $disabled = array_map('trim', explode(',', strtolower((string)ini_get('disable_functions'))));
+        return !in_array('exec', $disabled, true);
+    }
+
+    private function resolveCliPhpBinary(): ?string
+    {
+        $bin = defined('PHP_BINARY') ? (string)PHP_BINARY : '';
+        if (strncasecmp(PHP_OS, 'WIN', 3) === 0) {
+            if ($bin !== '' && !str_contains(strtolower(basename($bin)), 'php-cgi')) {
+                return $bin;
+            }
+            return 'php';
+        }
+
+        if ($bin !== '' && preg_match('/^php(?:\d+(?:\.\d+)?)?$/i', basename($bin)) && is_executable($bin)) {
+            return $bin;
+        }
+        foreach ([
+            '/usr/local/bin/php',
+            '/usr/bin/php',
+            '/opt/cpanel/ea-php83/root/usr/bin/php',
+            '/opt/cpanel/ea-php82/root/usr/bin/php',
+            '/opt/cpanel/ea-php81/root/usr/bin/php',
+            '/opt/cpanel/ea-php80/root/usr/bin/php',
+        ] as $candidate) {
+            if (@is_file($candidate) && @is_executable($candidate)) {
+                return $candidate;
+            }
+        }
+        return null;
     }
 
     private function nowExpr(): string

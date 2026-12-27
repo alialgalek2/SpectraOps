@@ -314,8 +314,8 @@ class HotfixView
                       <input type="hidden" name="note" value="Manual rollback triggered from console">
                       <button type="submit" class="btn btn-danger"><?= so_icon('rotate-cw') ?>Roll back rollout</button>
                     </form>
-                  <?php elseif ($isAdmin && in_array($status, ['failed', 'no_fix'], true)): ?>
-                    <p class="dim" style="margin-bottom:8px;">Current state: <strong><?= so_e($status) ?></strong>. You can regenerate a new patch or close this incident.</p>
+                  <?php elseif ($isAdmin && in_array($status, ['drafting', 'failed', 'no_fix'], true)): ?>
+                    <p class="dim" style="margin-bottom:8px;">Current state: <strong><?= so_e($status) ?></strong>. <?= $status === 'drafting' ? 'If drafting stalled, you can trigger a fresh pass now.' : 'You can regenerate a new patch or close this incident.' ?></p>
                     <form method="post" action="dashboard.php?page=hotfix&id=<?= $hfId ?>">
                       <input type="hidden" name="action" value="hotfix_redraft">
                       <input type="hidden" name="hotfix_id" value="<?= $hfId ?>">

@@ -1322,14 +1322,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
             $pdo->prepare("INSERT INTO central_hotfixes (error_id, deployment_id, product_id, status, base_version, triggered_by_user_id, created_at, updated_at) VALUES (?, ?, ?, 'drafting', ?, ?, {$nowExpr}, {$nowExpr})")
                 ->execute([$errId, (int)$er['deployment_id'], (int)$er['product_id'], $baseVer, $uid ?: null]);
             $hfId = (int)$pdo->lastInsertId();
-            $worker = dirname(__DIR__) . '/bin/hotfix-draft.php';
-            $phpBin = PHP_BINARY ?: 'php';
-            if (strncasecmp(PHP_OS, 'WIN', 3) === 0) {
-                @pclose(@popen("start /B \"\" \"{$phpBin}\" \"{$worker}\" --error-id={$errId} --hotfix-id={$hfId} --user-id={$uid} > NUL 2>&1", 'r'));
-            } else {
-                @exec("\"{$phpBin}\" \"{$worker}\" --error-id={$errId} --hotfix-id={$hfId} --user-id={$uid} > /dev/null 2>&1 &");
-            }
-            $_SESSION['flash_feedback'] = ['msg' => "AI hotfix #{$hfId} is drafting in the background.", 'type' => 'success'];
+            $mode = $hfService->dispatchDraftWorker($errId, $hfId, $uid ?: null);
+            $_SESSION['flash_feedback'] = [
+                'msg'  => $mode === 'sync' ? "AI hotfix #{$hfId} drafted." : "AI hotfix #{$hfId} is drafting in the background.",
+                'type' => 'success',
+            ];
         } elseif ($hfAction === 'hotfix_approve') {
             $note = trim((string)($_POST['note'] ?? ''));
             $confirm = !empty($_POST['confirm_check']) && (($_POST['confirm'] ?? '') === 'true');
@@ -1352,19 +1349,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
             $_SESSION['flash_feedback'] = ['msg' => "Hotfix #{$hfId} rolled back.", 'type' => 'info'];
         } elseif ($hfAction === 'hotfix_redraft') {
             $hf = $hfService->getHotfix($hfId);
+            $mode = 'background';
             if ($hf) {
                 $nowExpr = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
                 $pdo->prepare("UPDATE central_hotfixes SET status = 'drafting', updated_at = {$nowExpr} WHERE id = ?")->execute([$hfId]);
-                $worker = dirname(__DIR__) . '/bin/hotfix-draft.php';
-                $phpBin = PHP_BINARY ?: 'php';
-                $eId = (int)$hf['error_id'];
-                if (strncasecmp(PHP_OS, 'WIN', 3) === 0) {
-                    @pclose(@popen("start /B \"\" \"{$phpBin}\" \"{$worker}\" --error-id={$eId} --hotfix-id={$hfId} --user-id={$uid} > NUL 2>&1", 'r'));
-                } else {
-                    @exec("\"{$phpBin}\" \"{$worker}\" --error-id={$eId} --hotfix-id={$hfId} --user-id={$uid} > /dev/null 2>&1 &");
-                }
+                $mode = $hfService->dispatchDraftWorker((int)$hf['error_id'], $hfId, $uid ?: null);
             }
-            $_SESSION['flash_feedback'] = ['msg' => "Re-drafting hotfix #{$hfId}…", 'type' => 'info'];
+            $_SESSION['flash_feedback'] = ['msg' => $mode === 'sync' ? "Re-drafted hotfix #{$hfId}." : "Re-drafting hotfix #{$hfId}…", 'type' => 'info'];
         }
     } catch (\Throwable $e) {
         $_SESSION['flash_feedback'] = ['msg' => $e->getMessage(), 'type' => 'danger'];
@@ -2456,6 +2447,9 @@ try {
             $selectedHotfix = $hfSvc->getHotfix((int)$hotfixQueue[0]['id']);
         }
         if ($selectedHotfix) {
+            if (($selectedHotfix['status'] ?? '') === 'drafting') {
+                $selectedHotfix = $hfSvc->recoverStaleDraft((int)$selectedHotfix['id']) ?? $selectedHotfix;
+            }
             $selectedRollout = $hfSvc->getRolloutRows((int)$selectedHotfix['id']);
             if ($selectedHotfix['status'] === 'needs_review') {
                 $hotfixPlan = $hfSvc->planRolloutWaves((int)$selectedHotfix['product_id'], (string)$selectedHotfix['base_version'], (int)$selectedHotfix['deployment_id']);

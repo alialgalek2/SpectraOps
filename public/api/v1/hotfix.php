@@ -70,6 +70,9 @@ try {
                 exit;
             }
             $hf = $service->getHotfix($id);
+            if ($hf && ($hf['status'] ?? '') === 'drafting') {
+                $hf = $service->recoverStaleDraft($id);
+            }
             if (!$hf) {
                 http_response_code(404);
                 echo json_encode(['status' => 'error', 'message' => 'Hotfix not found.']);
@@ -134,15 +137,10 @@ try {
             $ins->execute([$errorId, (int)$errRow['deployment_id'], (int)$errRow['product_id'], $baseVer, $userId ?: null]);
             $hfId = (int)$pdo->lastInsertId();
 
-            $worker = dirname(__DIR__, 3) . '/bin/hotfix-draft.php';
-            $phpBin = PHP_BINARY ?: 'php';
-            if (strncasecmp(PHP_OS, 'WIN', 3) === 0) {
-                @pclose(@popen("start /B \"\" \"{$phpBin}\" \"{$worker}\" --error-id={$errorId} --hotfix-id={$hfId} --user-id={$userId} > NUL 2>&1", 'r'));
-            } else {
-                @exec("\"{$phpBin}\" \"{$worker}\" --error-id={$errorId} --hotfix-id={$hfId} --user-id={$userId} > /dev/null 2>&1 &");
-            }
+            $mode = $service->dispatchDraftWorker($errorId, $hfId, $userId ?: null);
+            $updated = $service->getHotfix($hfId);
 
-            echo json_encode(['status' => 'success', 'data' => ['hotfix_id' => $hfId, 'state' => 'drafting']]);
+            echo json_encode(['status' => 'success', 'data' => ['hotfix_id' => $hfId, 'state' => $updated['status'] ?? ($mode === 'sync' ? 'needs_review' : 'drafting')]]);
             break;
 
         case 'approve':
@@ -212,6 +210,9 @@ try {
             }
             $id = (int)($input['id'] ?? 0);
             $hf = $service->getHotfix($id);
+            if ($hf && ($hf['status'] ?? '') === 'drafting') {
+                $hf = $service->recoverStaleDraft($id);
+            }
             if (!$hf) {
                 http_response_code(404);
                 echo json_encode(['status' => 'error', 'message' => 'Hotfix not found.']);
@@ -225,14 +226,9 @@ try {
             }
             $nowExpr = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
             $pdo->prepare("UPDATE central_hotfixes SET status = 'drafting', updated_at = {$nowExpr} WHERE id = ?")->execute([$id]);
-            $worker = dirname(__DIR__, 3) . '/bin/hotfix-draft.php';
-            $phpBin = PHP_BINARY ?: 'php';
-            if (strncasecmp(PHP_OS, 'WIN', 3) === 0) {
-                @pclose(@popen("start /B \"\" \"{$phpBin}\" \"{$worker}\" --error-id={$errorId} --hotfix-id={$id} --user-id={$userId} > NUL 2>&1", 'r'));
-            } else {
-                @exec("\"{$phpBin}\" \"{$worker}\" --error-id={$errorId} --hotfix-id={$id} --user-id={$userId} > /dev/null 2>&1 &");
-            }
-            echo json_encode(['status' => 'success', 'data' => ['hotfix_id' => $id, 'state' => 'drafting']]);
+            $mode = $service->dispatchDraftWorker($errorId, $id, $userId ?: null);
+            $updated = $service->getHotfix($id);
+            echo json_encode(['status' => 'success', 'data' => ['hotfix_id' => $id, 'state' => $updated['status'] ?? ($mode === 'sync' ? 'needs_review' : 'drafting')]]);
             break;
 
         default:
