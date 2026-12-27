@@ -774,18 +774,18 @@
       }
     } catch (_) {}
 
-    /* AI hotfix approval gate (checkbox + note required) */
+    /* AI hotfix approval gate (only lock button when safety checks failed) */
     var hfCheck = document.getElementById('hf-confirm');
     var hfNote = document.getElementById('hf-note');
     var hfBtn = document.getElementById('hf-approve-btn');
     function syncApproveBtn() {
-      if (!hfBtn || !hfCheck || !hfNote) return;
+      if (!hfBtn) return;
       var blocked = hfBtn.hasAttribute('data-blocked');
-      hfBtn.disabled = blocked || !hfCheck.checked || hfNote.value.trim().length === 0;
+      hfBtn.disabled = blocked;
     }
-    if (hfCheck && hfNote && hfBtn) {
-      hfCheck.addEventListener('change', syncApproveBtn);
-      hfNote.addEventListener('input', syncApproveBtn);
+    if (hfBtn) {
+      if (hfCheck) hfCheck.addEventListener('change', syncApproveBtn);
+      if (hfNote) hfNote.addEventListener('input', syncApproveBtn);
       syncApproveBtn();
     }
 

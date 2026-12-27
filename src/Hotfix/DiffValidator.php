@@ -68,14 +68,23 @@ class DiffValidator
             }
 
             $rawPath = trim((string)($entry['path'] ?? ''));
-            $diff = (string)($entry['unified_diff'] ?? '');
+            $diff = (string)($entry['unified_diff'] ?? ($entry['diff'] ?? ($entry['patch'] ?? '')));
+            $diff = trim($diff);
+            if (str_starts_with($diff, '```')) {
+                $diff = trim((string)preg_replace('/^```[a-zA-Z0-9_-]*\s*|\s*```$/s', '', $diff));
+            }
+            $diff = (string)preg_replace('/^(?:---\s+[^\r\n]+\r?\n\+\+\+\s+[^\r\n]+\r?\n)/', '', $diff);
 
             $pathError = $this->validateRelativePath($rawPath);
             if ($pathError !== null) {
                 return ['valid' => false, 'no_fix' => false, 'reason' => $pathError, 'files' => [], 'lines_added' => 0, 'lines_removed' => 0];
             }
 
-            if (trim($diff) === '' || !preg_match('/^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/m', $diff)) {
+            if ($diff === '') {
+                continue;
+            }
+
+            if (!preg_match('/^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/m', $diff)) {
                 return ['valid' => false, 'no_fix' => false, 'reason' => "Invalid or missing unified diff hunks for {$rawPath}.", 'files' => [], 'lines_added' => 0, 'lines_removed' => 0];
             }
 
@@ -89,6 +98,17 @@ class DiffValidator
                 'unified_diff' => $diff,
                 'added' => $added,
                 'removed' => $removed,
+            ];
+        }
+
+        if (empty($normalizedFiles)) {
+            return [
+                'valid' => false,
+                'no_fix' => true,
+                'reason' => 'No code changes needed (issue may already be resolved in source).',
+                'files' => [],
+                'lines_added' => 0,
+                'lines_removed' => 0,
             ];
         }
 
@@ -218,37 +238,70 @@ class DiffValidator
 
         $offset = 0;
         foreach ($hunks as $hunk) {
-            $idx = max(0, $hunk['oldStart'] - 1 + $offset);
-            $newChunk = [];
-            $oldConsumed = 0;
-
-            foreach ($hunk['lines'] as $hLine) {
-                if ($hLine === '') {
-                    continue;
-                }
-                $prefix = $hLine[0];
-                $content = substr($hLine, 1);
-
-                if ($prefix === ' ') {
-                    if (!isset($lines[$idx + $oldConsumed]) || rtrim($lines[$idx + $oldConsumed]) !== rtrim($content)) {
-                        throw new \RuntimeException("Diff context mismatch at line " . ($idx + $oldConsumed + 1));
+            $baseIdx = max(0, $hunk['oldStart'] - 1 + $offset);
+            $matched = $this->matchHunkAt($lines, $baseIdx, $hunk['lines']);
+            if ($matched === null) {
+                // Search +/- 25 lines in case LLM line numbers were slightly off
+                for ($delta = 1; $delta <= 25; $delta++) {
+                    if ($baseIdx - $delta >= 0) {
+                        $tryUp = $this->matchHunkAt($lines, $baseIdx - $delta, $hunk['lines']);
+                        if ($tryUp !== null) {
+                            $baseIdx -= $delta;
+                            $matched = $tryUp;
+                            break;
+                        }
                     }
-                    $newChunk[] = $lines[$idx + $oldConsumed];
-                    $oldConsumed++;
-                } elseif ($prefix === '-') {
-                    if (!isset($lines[$idx + $oldConsumed]) || rtrim($lines[$idx + $oldConsumed]) !== rtrim($content)) {
-                        throw new \RuntimeException("Diff removal mismatch at line " . ($idx + $oldConsumed + 1));
+                    $tryDown = $this->matchHunkAt($lines, $baseIdx + $delta, $hunk['lines']);
+                    if ($tryDown !== null) {
+                        $baseIdx += $delta;
+                        $matched = $tryDown;
+                        break;
                     }
-                    $oldConsumed++;
-                } elseif ($prefix === '+') {
-                    $newChunk[] = $content;
                 }
             }
+            if ($matched === null) {
+                throw new \RuntimeException("Diff context mismatch near line " . ($baseIdx + 1));
+            }
 
-            array_splice($lines, $idx, $oldConsumed, $newChunk);
+            [$oldConsumed, $newChunk] = $matched;
+            array_splice($lines, $baseIdx, $oldConsumed, $newChunk);
             $offset += count($newChunk) - $oldConsumed;
         }
 
         file_put_contents($targetFile, implode($eol, $lines));
+    }
+
+    /**
+     * @return array{0:int,1:string[]}|null
+     */
+    private function matchHunkAt(array $lines, int $idx, array $hunkLines): ?array
+    {
+        $newChunk = [];
+        $oldConsumed = 0;
+
+        foreach ($hunkLines as $hLine) {
+            if ($hLine === '') {
+                continue;
+            }
+            $prefix = $hLine[0];
+            $content = substr($hLine, 1);
+
+            if ($prefix === ' ') {
+                if (!isset($lines[$idx + $oldConsumed]) || rtrim($lines[$idx + $oldConsumed]) !== rtrim($content)) {
+                    return null;
+                }
+                $newChunk[] = $lines[$idx + $oldConsumed];
+                $oldConsumed++;
+            } elseif ($prefix === '-') {
+                if (!isset($lines[$idx + $oldConsumed]) || rtrim($lines[$idx + $oldConsumed]) !== rtrim($content)) {
+                    return null;
+                }
+                $oldConsumed++;
+            } elseif ($prefix === '+') {
+                $newChunk[] = $content;
+            }
+        }
+
+        return [$oldConsumed, $newChunk];
     }
 }

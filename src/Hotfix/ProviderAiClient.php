@@ -120,22 +120,43 @@ class ProviderAiClient implements AiClient
             throw new RuntimeException('cURL extension is required for AI provider requests.');
         }
 
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_POST => true,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 90,
-            CURLOPT_CONNECTTIMEOUT => 10,
-            CURLOPT_POSTFIELDS => $jsonBody,
-            CURLOPT_HTTPHEADER => $headers,
-        ]);
-        $raw = curl_exec($ch);
-        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err = curl_error($ch);
-        unset($ch);
+        $raw = false;
+        $code = 0;
+        $err = '';
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => 90,
+                CURLOPT_CONNECTTIMEOUT => 10,
+                CURLOPT_POSTFIELDS => $jsonBody,
+                CURLOPT_HTTPHEADER => $headers,
+            ]);
+            $raw = curl_exec($ch);
+            $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $err = curl_error($ch);
+            unset($ch);
+
+            if ($raw !== false && $code >= 200 && $code < 300) {
+                break;
+            }
+            if ($attempt === 0 && ($code === 429 || $code === 503)) {
+                sleep(2);
+                continue;
+            }
+            break;
+        }
 
         if ($raw === false || $code < 200 || $code >= 300) {
-            throw new RuntimeException("AI provider request failed (HTTP {$code})" . ($err !== '' ? ": {$err}" : '.'));
+            $detail = $err;
+            if ($detail === '' && is_string($raw) && $raw !== '') {
+                $errDecoded = json_decode($raw, true);
+                if (is_array($errDecoded)) {
+                    $detail = trim((string)($errDecoded['error']['message'] ?? $errDecoded['message'] ?? ''));
+                }
+            }
+            throw new RuntimeException("AI provider request failed (HTTP {$code})" . ($detail !== '' ? ": {$detail}" : '.'));
         }
 
         $decoded = json_decode((string)$raw, true);

@@ -124,6 +124,7 @@ class HotfixService
             $changedFiles = [];
             $combinedDiff = [];
             $applyError = null;
+            $alreadyFixedInSource = false;
             foreach ($val['files'] as $f) {
                 $targetPath = $tempDir . '/' . $f['path'];
                 try {
@@ -131,15 +132,24 @@ class HotfixService
                     $changedFiles[] = $f['path'];
                     $combinedDiff[] = "--- a/{$f['path']}\n+++ b/{$f['path']}\n" . trim($f['unified_diff']);
                 } catch (\Throwable $e) {
-                    $applyError = $e->getMessage();
+                    if ($this->isDiffAlreadyApplied($targetPath, $f['unified_diff'])) {
+                        $alreadyFixedInSource = true;
+                        $applyError = 'Already fixed in current baseline source.';
+                    } else {
+                        $applyError = $e->getMessage();
+                    }
                     break;
                 }
             }
 
             if ($applyError !== null) {
-                $this->pdo->prepare("UPDATE central_hotfixes SET status = 'failed', diagnosis = ?, confidence = ?, patch_diff = ?, updated_at = " . $this->nowExpr() . " WHERE id = ?")
-                    ->execute([$diagnosis . ' (Diff apply failed: ' . $applyError . ')', $confidence, implode("\n", $combinedDiff), $hotfixId]);
-                $this->recordAudit($hotfixId, $triggeredByUserId, 'drafted', 'Diff apply failed: ' . $applyError);
+                $nextStatus = $alreadyFixedInSource ? 'no_fix' : 'failed';
+                $msg = $alreadyFixedInSource
+                    ? ($diagnosis !== '' ? "{$diagnosis} (Already fixed in current baseline source.)" : 'Already fixed in current baseline source.')
+                    : ($diagnosis . ' (Diff apply failed: ' . $applyError . ')');
+                $this->pdo->prepare("UPDATE central_hotfixes SET status = ?, diagnosis = ?, confidence = ?, patch_diff = ?, updated_at = " . $this->nowExpr() . " WHERE id = ?")
+                    ->execute([$nextStatus, $msg, $confidence, implode("\n", $combinedDiff), $hotfixId]);
+                $this->recordAudit($hotfixId, $triggeredByUserId, 'drafted', $alreadyFixedInSource ? $applyError : ('Diff apply failed: ' . $applyError));
                 return $hotfixId;
             }
 
@@ -718,6 +728,32 @@ class HotfixService
         return null;
     }
 
+    private function isDiffAlreadyApplied(string $targetPath, string $unifiedDiff): bool
+    {
+        if (!is_file($targetPath)) {
+            return false;
+        }
+        $src = (string)file_get_contents($targetPath);
+        $addedLines = [];
+        foreach (preg_split('/\r\n|\r|\n/', $unifiedDiff) ?: [] as $line) {
+            if (str_starts_with($line, '+') && !str_starts_with($line, '+++')) {
+                $trimmed = trim(substr($line, 1));
+                if ($trimmed !== '') {
+                    $addedLines[] = $trimmed;
+                }
+            }
+        }
+        if (empty($addedLines)) {
+            return false;
+        }
+        foreach ($addedLines as $needle) {
+            if (!str_contains($src, $needle)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private function buildPrompt(string $msg, string $trace, string $file, int $line, string $codeWindow, string $slug, string $version): string
     {
         return "You are a senior PHP engineer drafting a minimal hotfix for {$slug} v{$version}.\n"
@@ -726,7 +762,7 @@ class HotfixService
             . "Stack trace:\n{$trace}\n\n"
             . "Source window:\n{$codeWindow}\n\n"
             . "Return STRICT JSON only: {\"diagnosis\": \"...\", \"confidence\": 0-100, \"files\": [{\"path\": \"relative/path.php\", \"unified_diff\": \"@@ -line,count +line,count @@\\n...\"}]}\n"
-            . "Rules: Max 3 files, max 80 changed lines. Never touch .env, config/, vendor/, migrations/, or update code.";
+            . "Rules: Use exact @@ -oldStart,oldCount +newStart,newCount @@ unified diff hunks with ' ', '-', '+' line prefixes matching the numbered source window. If the source window already fixes the issue, return \"files\": [] and explain in \"diagnosis\". Max 3 files, max 80 changed lines. Never touch .env, config/, vendor/, migrations/, or update code.";
     }
 
     private function prepareReleaseSource(int $productId, string $slug, string $baseVersion, string $tempDir): bool

@@ -256,14 +256,14 @@ class HotfixView
                       <input type="hidden" name="hotfix_id" value="<?= $hfId ?>">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
                       <input type="hidden" name="confirm" value="true">
-                      <label class="check"><input type="checkbox" id="hf-confirm" name="confirm_check" value="1"> I reviewed the diff and the safety checks</label>
+                      <label class="check"><input type="checkbox" id="hf-confirm" name="confirm_check" value="1" required> I reviewed the diff and the safety checks</label>
                       <div class="field">
                         <label for="hf-note">Note for the audit log</label>
                         <textarea class="textarea" id="hf-note" name="note" placeholder="Why this is safe to ship" required></textarea>
                       </div>
-                      <button type="submit" id="hf-approve-btn" class="btn btn-primary" disabled <?= $hasFailedCheck ? 'data-blocked="1"' : '' ?>><?= so_icon('upload') ?>Approve Patch (Proceed to Stage Rollout)</button>
+                      <button type="submit" id="hf-approve-btn" class="btn btn-primary" <?= $hasFailedCheck ? 'disabled data-blocked="1"' : '' ?>><?= so_icon('upload') ?>Approve Patch (Proceed to Stage Rollout)</button>
                       <?php if (!$hasFailedCheck): ?>
-                        <div class="cell-sub">Check the confirmation box and enter an audit note to unlock approval.</div>
+                        <div class="cell-sub">Check the confirmation box and enter an audit note before approving.</div>
                       <?php endif; ?>
                     </form>
                     <form method="post" action="dashboard.php?page=hotfix&id=<?= $hfId ?>">

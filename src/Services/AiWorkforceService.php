@@ -574,6 +574,7 @@ class AiWorkforceService
             $this->pdo->prepare("
                 UPDATE ai_tasks SET output_payload = ?, status = 'awaiting_approval', completed_at = {$now} WHERE id = ?
             ")->execute([$outputJson, $taskId]);
+            $this->resolveTaskErrorLogs($taskId);
 
             return array_merge(['task_id' => $taskId, 'status' => 'awaiting_approval', 'approval_id' => $newApprovalId], $extraReturn);
         }
@@ -581,8 +582,23 @@ class AiWorkforceService
         $this->pdo->prepare("
             UPDATE ai_tasks SET output_payload = ?, status = 'completed', completed_at = {$now} WHERE id = ?
         ")->execute([$outputJson, $taskId]);
+        $this->resolveTaskErrorLogs($taskId);
 
         return array_merge(['task_id' => $taskId, 'status' => 'completed'], $extraReturn);
+    }
+
+    private function resolveTaskErrorLogs(int $taskId): void
+    {
+        try {
+            $now = $this->nowExpr();
+            $this->pdo->prepare("
+                UPDATE central_error_logs
+                SET status = 'resolved', resolved = 1, resolved_at = {$now}
+                WHERE status = 'open' AND error_message LIKE ?
+            ")->execute(["[AI Workforce Task #{$taskId}]%"]);
+        } catch (\Throwable) {
+            // Non-fatal
+        }
     }
 
     public function failTask(int $taskId, string $errorMessage): void

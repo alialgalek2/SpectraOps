@@ -129,10 +129,10 @@ class CloudWorkerService
 
                 try {
                     [$sysPrompt, $userPrompt] = $this->buildTaskPrompts($job);
-                    $res = $this->callLlmChat($model, [
+                    $res = $this->callTaskLlmWithFailover($model, [
                         ['role' => 'system', 'content' => $sysPrompt],
                         ['role' => 'user', 'content' => $userPrompt],
-                    ], null, true);
+                    ]);
 
                     $data = $res['data'];
                     $rawText = trim((string)($data['choices'][0]['message']['content'] ?? ''));
@@ -357,7 +357,17 @@ class CloudWorkerService
         unset($ch);
 
         if ($raw === false || $code < 200 || $code >= 300) {
-            throw new RuntimeException("LLM API failed (HTTP {$code})" . ($err !== '' ? ": {$err}" : ''), $code > 0 ? $code : 500);
+            $detail = $err;
+            if ($detail === '' && is_string($raw) && $raw !== '') {
+                $errDecoded = json_decode($raw, true);
+                if (is_array($errDecoded)) {
+                    $detail = trim((string)($errDecoded['error']['message'] ?? $errDecoded['message'] ?? ''));
+                }
+                if ($detail === '') {
+                    $detail = trim(substr(preg_replace('/\s+/', ' ', $raw) ?? '', 0, 200));
+                }
+            }
+            throw new RuntimeException("LLM API failed (HTTP {$code})" . ($detail !== '' ? ": {$detail}" : ''), $code > 0 ? $code : 500);
         }
         $decoded = json_decode((string)$raw, true);
         if (!is_array($decoded)) {
@@ -509,6 +519,155 @@ class CloudWorkerService
     private function env(string $key, string $default = ''): string
     {
         return trim((string)(getenv($key) ?: ($_ENV[$key] ?? $default)));
+    }
+
+    /**
+     * Execute an AI Workforce task with automatic provider resolution and cross-model/provider failover
+     * (handles HTTP 429 rate limits, missing secondary keys, and transient 5xx responses).
+     */
+    private function callTaskLlmWithFailover(string $primaryModel, array $messages): array
+    {
+        $candidates = $this->buildTaskModelCandidates($primaryModel);
+        $lastErr = null;
+        $rateLimited = false;
+        $firstProvider = null;
+
+        // First pass: try primary, then prefer different providers if rate-limited
+        $remaining = $candidates;
+        while (!empty($remaining)) {
+            $cand = array_shift($remaining);
+            if ($firstProvider === null) {
+                $firstProvider = (string)$cand['provider'];
+            }
+            try {
+                return $this->callLlmChat((string)$cand['model_key'], $messages, null, true, [
+                    'provider' => (string)$cand['provider'],
+                    'base_url' => (string)($cand['base_url'] ?? ''),
+                    'api_key'  => (string)($cand['api_key'] ?? ''),
+                ]);
+            } catch (\Throwable $e) {
+                $lastErr = $e;
+                $is429 = ((int)$e->getCode() === 429) || str_contains($e->getMessage(), '429') || stripos($e->getMessage(), 'rate limit') !== false;
+                if ($is429 && !$rateLimited && count($remaining) > 1) {
+                    $rateLimited = true;
+                    // Reorder remaining candidates so other providers are tried before same-provider models
+                    $otherProv = [];
+                    $sameProv = [];
+                    foreach ($remaining as $r) {
+                        if ((string)$r['provider'] !== $firstProvider) {
+                            $otherProv[] = $r;
+                        } else {
+                            $sameProv[] = $r;
+                        }
+                    }
+                    $remaining = array_merge($otherProv, $sameProv);
+                } elseif ($is429) {
+                    $rateLimited = true;
+                }
+            }
+        }
+
+        // Bounded single retry after brief backoff if all candidates hit rate limits on live HTTP
+        if ($rateLimited && $this->llmTransport === null && !empty($candidates)) {
+            sleep(2);
+            foreach ($candidates as $cand) {
+                try {
+                    return $this->callLlmChat((string)$cand['model_key'], $messages, null, true, [
+                        'provider' => (string)$cand['provider'],
+                        'base_url' => (string)($cand['base_url'] ?? ''),
+                        'api_key'  => (string)($cand['api_key'] ?? ''),
+                    ]);
+                } catch (\Throwable $e) {
+                    $lastErr = $e;
+                }
+            }
+        }
+
+        throw $lastErr ?? new RuntimeException('All enabled AI models failed for task.', 500);
+    }
+
+    private function buildTaskModelCandidates(string $primaryModel): array
+    {
+        $primaryModel = trim($primaryModel);
+        $registryRows = [];
+        try {
+            $registryRows = $this->pdo->query(
+                "SELECT model_key, provider, base_url, api_key_enc FROM ai_commander_models WHERE is_enabled = 1 ORDER BY priority DESC, id ASC"
+            )->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {
+            $registryRows = [];
+        }
+
+        $byKey = [];
+        foreach ($registryRows as $r) {
+            $k = (string)$r['model_key'];
+            $byKey[$k] = [
+                'model_key' => $k,
+                'provider'  => strtolower(trim((string)($r['provider'] ?? 'groq'))),
+                'base_url'  => (string)($r['base_url'] ?? ''),
+                'api_key'   => !empty($r['api_key_enc']) ? $this->decryptModelSecret((string)$r['api_key_enc']) : '',
+            ];
+        }
+
+        $candidates = [];
+        $seen = [];
+        if ($primaryModel !== '' && strtolower($primaryModel) !== 'auto') {
+            if (isset($byKey[$primaryModel])) {
+                $candidates[] = $byKey[$primaryModel];
+            } else {
+                $candidates[] = [
+                    'model_key' => $primaryModel,
+                    'provider'  => $this->inferProviderFromModel($primaryModel),
+                    'base_url'  => '',
+                    'api_key'   => '',
+                ];
+            }
+            $seen[$primaryModel] = true;
+        }
+
+        foreach ($byKey as $k => $entry) {
+            if (!isset($seen[$k])) {
+                $candidates[] = $entry;
+                $seen[$k] = true;
+            }
+        }
+
+        if (empty($candidates)) {
+            $fallback = $this->env('DEFAULT_GROQ_MODEL', 'openai/gpt-oss-120b');
+            $candidates[] = [
+                'model_key' => $fallback,
+                'provider'  => $this->inferProviderFromModel($fallback),
+                'base_url'  => '',
+                'api_key'   => '',
+            ];
+        }
+
+        return $candidates;
+    }
+
+    private function inferProviderFromModel(string $model): string
+    {
+        $m = strtolower(trim($model));
+        if (str_starts_with($m, 'gemini-')) {
+            return 'gemini';
+        }
+        if (str_starts_with($m, 'gpt-') || str_starts_with($m, 'o1') || str_starts_with($m, 'o3') || str_starts_with($m, 'o4')) {
+            return 'openai';
+        }
+        if (str_starts_with($m, 'claude-')) {
+            return 'anthropic';
+        }
+        return 'groq';
+    }
+
+    private function decryptModelSecret(string $encoded): string
+    {
+        $raw = base64_decode($encoded, true);
+        if ($raw === false || strlen($raw) <= 16) return '';
+        $secret = trim((string)(getenv('APP_KEY') ?: getenv('SPECTRA_WORKER_KEY') ?: 'spectraops_dev_model_key'));
+        $key = hash('sha256', $secret, true);
+        $plain = openssl_decrypt(substr($raw, 16), 'AES-256-CBC', $key, OPENSSL_RAW_DATA, substr($raw, 0, 16));
+        return is_string($plain) ? $plain : '';
     }
 
     private function nowExpr(): string

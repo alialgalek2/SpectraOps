@@ -496,6 +496,7 @@ class Database {
                 $pdo->exec("UPDATE ai_agents SET model = 'openai/gpt-oss-20b' WHERE slug = 'morning-reporter' AND model LIKE 'gemini-%'");
                 $pdo->exec("UPDATE ai_agents SET model = 'openai/gpt-oss-120b' WHERE model LIKE 'gemini-%'");
                 $pdo->exec("UPDATE ai_tasks SET status = 'queued', error_message = NULL, started_at = NULL WHERE status = 'failed' AND (error_message LIKE '%gemini%' OR error_message LIKE '%RESOURCE_EXHAUSTED%')");
+                $pdo->exec("UPDATE ai_tasks SET status = 'queued', error_message = NULL, started_at = NULL, completed_at = NULL WHERE status = 'failed' AND error_message LIKE '%HTTP 429%'");
 
                 // Phase 2: AI CFO, Collections & Operations Pod migration
                 $phase2Migration = dirname(__DIR__) . '/database/migrations/' . ($driver === 'sqlite' ? '2026_12_phase2_ai_cfo_coo_sqlite.sql' : '2026_12_phase2_ai_cfo_coo.sql');
