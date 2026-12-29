@@ -92,3 +92,9 @@ status: "active"
 - `src/Services/ExecutivePulseService.php` — Cross-pillar snapshot (`pillar_1_core`, `pillar_2_hotfix`, `pillar_3_workforce`, `router_health`) injected into Friday's system prompt.
 - `src/Services/FridayNotificationService.php` — Deduplicated dual notification engine (`browser,android`).
 - `tests/test_unified_resilience.php` — CLI smoke test (8 passed, 0 failed).
+
+
+### UI Endpoint Wiring (2026-12-29) — COMPLETE ✅
+- `src/Services/AiWorkforceView.php`: Added `#so-vault-root`, `[data-pulse-summary]`, `[data-watchdog-run]`, `[data-notif-perm]`, and `[data-cmd-stop-audio]` inside `#dlg-cmd-models` using native classes (zero CSS/layout edits).
+- `public/assets/js/spectraops-ui.js`: Wired `vault/list`, `vault/keys/add|toggle|delete|test`, `vault/providers/toggle`, `router/health`, `executive/pulse`, `watchdog/run`, `notifications` polling (30s + Browser `Notification` API + in-app toast Ack/Dismiss), and decoupled `SO.speakBritish` (`commander/tts` 8s AbortController + `speechSynthesis` `en-GB` fallback + `SO.stopAudio`).
+- Verified: `node --check public/assets/js/spectraops-ui.js` (exit 0), `php -l src/Services/AiWorkforceView.php` (no errors).

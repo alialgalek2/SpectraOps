@@ -1560,6 +1560,17 @@ class AiWorkforceView
                   <button type="button" class="btn btn-icon btn-sm" data-close aria-label="Close"><?= so_icon('x') ?></button>
                 </div>
                 <div class="dialog-body stack" style="gap:14px;">
+                  <div class="btn-row" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                    <span class="dim mono" data-pulse-summary>Loading executive pulse…</span>
+                    <div class="btn-row">
+                      <button type="button" class="btn btn-sm" data-watchdog-run>Run Watchdog Now</button>
+                      <button type="button" class="btn btn-sm btn-ghost" data-notif-perm>Browser Alerts</button>
+                      <button type="button" class="btn btn-sm btn-ghost" data-cmd-stop-audio>Stop Audio</button>
+                    </div>
+                  </div>
+                  <div id="so-vault-root" class="stack" style="gap:10px;">
+                    <div class="dim mono">Loading encrypted API Key Vault &amp; Router health…</div>
+                  </div>
                   <div class="table-wrap">
                     <table class="table">
                       <thead>

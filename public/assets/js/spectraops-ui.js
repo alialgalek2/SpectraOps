@@ -680,16 +680,47 @@
       sel.appendChild(opt);
     });
   };
+  var ttsAbort = null;
+  SO.stopAudio = function () {
+    if (ttsAbort) { try { ttsAbort.abort(); } catch (_) {} ttsAbort = null; }
+    if (window.speechSynthesis) { try { window.speechSynthesis.cancel(); } catch (_) {} }
+  };
   SO.speakBritish = function (text) {
-    if (!window.speechSynthesis || !text) return;
-    window.speechSynthesis.cancel();
-    var u = new SpeechSynthesisUtterance(text);
-    u.lang = 'en-GB';
-    u.pitch = 1.0;
-    u.rate = 1.03;
-    var v = SO.pickBritishVoice();
-    if (v) u.voice = v;
-    window.speechSynthesis.speak(u);
+    if (!text) return;
+    SO.stopAudio();
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    ttsAbort = ctrl;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 8000) : null;
+    fetch('api/ai/router.php?route=commander/tts', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: text }),
+      signal: ctrl ? ctrl.signal : undefined
+    }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (res) {
+        if (timer) clearTimeout(timer);
+        var spoken = (res && res.data && res.data.spoken_text) ? res.data.spoken_text : text;
+        if (window.speechSynthesis && spoken) {
+          var u = new SpeechSynthesisUtterance(spoken);
+          u.lang = 'en-GB';
+          u.pitch = 1.0;
+          u.rate = 1.03;
+          var v = SO.pickBritishVoice();
+          if (v) u.voice = v;
+          window.speechSynthesis.speak(u);
+        }
+      })
+      .catch(function () {
+        if (timer) clearTimeout(timer);
+        if (window.speechSynthesis) {
+          var u = new SpeechSynthesisUtterance(text);
+          u.lang = 'en-GB';
+          var v = SO.pickBritishVoice();
+          if (v) u.voice = v;
+          window.speechSynthesis.speak(u);
+        }
+      });
   };
 
   document.addEventListener('change', function (e) {
@@ -856,5 +887,190 @@
   });
   document.addEventListener('DOMContentLoaded', function () {
     if (document.querySelector('[data-friday-tab]')) showFridayTab('chat');
+
+    /* ---- API Key Vault, Router Health, Executive Pulse, Watchdog & Notifications ---- */
+    var csrfMeta = document.querySelector('meta[name="csrf-token"]');
+    var csrfTok = csrfMeta ? csrfMeta.getAttribute('content') || '' : '';
+    function apiCall(route, method, body) {
+      var opts = { method: method || 'GET', credentials: 'same-origin', headers: {} };
+      if (csrfTok) opts.headers['X-CSRF-Token'] = csrfTok;
+      if (method === 'POST') {
+        opts.headers['Content-Type'] = 'application/json';
+        var payload = body || {};
+        if (csrfTok && !payload.csrf_token) payload.csrf_token = csrfTok;
+        opts.body = JSON.stringify(payload);
+      }
+      return fetch('api/ai/router.php?route=' + route, opts).then(function (r) { return r.json(); });
+    }
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    // 1. Vault & Router Health inside #so-vault-root
+    var vaultRoot = document.getElementById('so-vault-root');
+    function loadVault() {
+      if (!vaultRoot) return;
+      Promise.all([
+        apiCall('vault/list', 'GET'),
+        apiCall('router/health', 'GET')
+      ]).then(function (pair) {
+        var vRes = pair[0], hRes = pair[1];
+        if (!vRes || vRes.status !== 'success' || !vRes.data || !vRes.data.providers) return;
+        var healthMap = {};
+        ((hRes && hRes.data && hRes.data.health) || []).forEach(function (h) {
+          healthMap[h.provider + ':' + h.key_id] = h;
+        });
+        var rows = vRes.data.providers.map(function (p) {
+          var keysHtml = (p.keys || []).map(function (k) {
+            var h = healthMap[p.provider + ':' + k.id];
+            var st = h ? h.state : 'CLOSED';
+            var stCls = st === 'CLOSED' ? 'pill-ok' : (st === 'OPEN' ? 'pill-crit' : 'pill-warn');
+            var cd = (h && h.cooldown_until) ? ' · ' + esc(h.cooldown_until.slice(11, 19)) : '';
+            return '<div class="btn-row" style="justify-content:space-between; padding:4px 0;">' +
+              '<span class="mono">' + esc(k.key_preview) + ' <span class="dim">(' + esc(k.label) + ')</span> <span class="pill ' + stCls + '">' + esc(st) + cd + '</span></span>' +
+              '<span class="btn-row">' +
+                '<button type="button" class="btn btn-sm" data-vault-test="' + k.id + '">Test</button>' +
+                '<button type="button" class="btn btn-sm btn-ghost" data-vault-toggle="' + k.id + '" data-en="' + (k.is_enabled ? '0' : '1') + '">' + (k.is_enabled ? 'Disable' : 'Enable') + '</button>' +
+                '<button type="button" class="btn btn-sm btn-danger" data-vault-del="' + k.id + '">Del</button>' +
+              '</span></div>';
+          }).join('') || '<span class="dim">' + (p.env_key_set ? '.env key active' : 'No keys configured') + '</span>';
+          return '<tr><td class="mono"><strong>' + esc(p.provider) + '</strong></td>' +
+            '<td><button type="button" class="btn btn-sm ' + (p.is_enabled ? 'btn-primary' : 'btn-ghost') + '" data-prov-toggle="' + esc(p.provider) + '" data-en="' + (p.is_enabled ? '0' : '1') + '">' + (p.is_enabled ? 'Enabled' : 'Disabled') + '</button></td>' +
+            '<td>' + keysHtml + '</td></tr>';
+        }).join('');
+        vaultRoot.innerHTML =
+          '<div class="table-wrap"><table class="table"><thead><tr><th>Provider</th><th>State</th><th>Encrypted Keys &amp; Health</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+          '<form class="btn-row" id="so-vault-add-form" style="flex-wrap:wrap; gap:6px;">' +
+            '<select class="select" name="provider" style="width:auto;"><option value="gemini">gemini</option><option value="groq">groq</option><option value="cerebras">cerebras</option><option value="openai">openai</option></select>' +
+            '<input class="input mono" name="api_key" placeholder="API Key (stored encrypted)" required style="min-width:200px; flex:1;">' +
+            '<input class="input" name="label" placeholder="Label" style="width:120px;">' +
+            '<button type="submit" class="btn btn-sm btn-primary">Add Key</button>' +
+          '</form>' +
+          '<div class="btn-row" style="gap:6px;"><span class="dim mono" id="so-vault-msg"></span></div>';
+      }).catch(function () {});
+    }
+    if (vaultRoot) loadVault();
+
+    // 2. Executive Pulse
+    function loadPulse() {
+      var el = document.querySelector('[data-pulse-summary]');
+      if (!el) return;
+      apiCall('executive/pulse', 'GET').then(function (res) {
+        if (!res || res.status !== 'success' || !res.data) return;
+        var d = res.data;
+        el.textContent = 'P1: ' + d.pillar_1_core.deployments_online + '/' + d.pillar_1_core.deployments_total +
+          ' online · ' + d.pillar_1_core.open_errors + ' err · ' + d.pillar_1_core.open_tickets + ' tkt | ' +
+          'P2: ' + (d.pillar_2_hotfix.stalled ? d.pillar_2_hotfix.stalled.length : 0) + ' stalled | ' +
+          'P3: ' + d.pillar_3_workforce.agents_on_auto + '/' + d.pillar_3_workforce.agents_total + ' auto';
+      }).catch(function () {});
+    }
+    loadPulse();
+
+    // 3. Notifications polling (Browser Notification API + in-app toast fallback)
+    var seenNotifs = {};
+    function showToast(n) {
+      var box = document.getElementById('so-toast-box');
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'so-toast-box';
+        box.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:9999;display:grid;gap:8px;max-width:360px;';
+        document.body.appendChild(box);
+      }
+      if (document.getElementById('so-n-' + n.id)) return;
+      var el = document.createElement('div');
+      el.id = 'so-n-' + n.id;
+      el.className = 'alert ' + (n.severity === 'critical' ? 'alert-danger' : 'alert-info');
+      el.innerHTML = '<div><strong>' + esc(n.title) + '</strong><div class="cell-sub">' + esc(n.message) + '</div>' +
+        '<div class="btn-row" style="margin-top:6px;">' +
+          '<button type="button" class="btn btn-sm" data-notif-ack="' + n.id + '">Acknowledge</button>' +
+          '<button type="button" class="btn btn-sm btn-ghost" data-notif-dismiss="' + n.id + '">Dismiss</button>' +
+        '</div></div>';
+      box.appendChild(el);
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && n.status === 'unread') {
+        try { new Notification(n.title, { body: n.message }); } catch (_) {}
+      }
+    }
+    function pollNotifications() {
+      if (document.hidden) return;
+      apiCall('notifications&status=active&limit=5', 'GET').then(function (res) {
+        if (!res || res.status !== 'success' || !res.data || !Array.isArray(res.data.notifications)) return;
+        res.data.notifications.forEach(function (n) {
+          if (!seenNotifs[n.id]) {
+            seenNotifs[n.id] = true;
+            showToast(n);
+          }
+        });
+      }).catch(function () {});
+    }
+    if (document.getElementById('primary-rail')) {
+      pollNotifications();
+      setInterval(pollNotifications, 30000);
+    }
+
+    // Delegated click & submit handlers
+    document.addEventListener('submit', function (e) {
+      if (e.target && e.target.id === 'so-vault-add-form') {
+        e.preventDefault();
+        var fd = new FormData(e.target);
+        apiCall('vault/keys/add', 'POST', {
+          provider: fd.get('provider'),
+          api_key: fd.get('api_key'),
+          label: fd.get('label')
+        }).then(function (r) {
+          var m = document.getElementById('so-vault-msg');
+          if (m) m.textContent = (r && r.status === 'success') ? 'Key added: ' + r.data.key_preview : (r && r.message) || 'Error';
+          loadVault();
+        });
+      }
+    });
+    document.addEventListener('click', function (e) {
+      var t = e.target && e.target.closest ? e.target.closest('button') : null;
+      if (!t) return;
+      if (t.hasAttribute('data-cmd-stop-audio')) { SO.stopAudio(); return; }
+      if (t.hasAttribute('data-notif-perm')) {
+        if (typeof Notification !== 'undefined') Notification.requestPermission();
+        return;
+      }
+      if (t.hasAttribute('data-watchdog-run')) {
+        t.disabled = true;
+        apiCall('watchdog/run', 'POST', {}).then(function (r) {
+          t.disabled = false;
+          var m = document.getElementById('so-vault-msg');
+          if (m && r && r.data) m.textContent = 'Watchdog: recovered ' + r.data.recovered_hotfixes.length + ' hotfix, ' + r.data.recovered_tasks.length + ' task(s).';
+          loadPulse();
+        });
+        return;
+      }
+      if (t.hasAttribute('data-vault-test')) {
+        var kid = Number(t.getAttribute('data-vault-test'));
+        var m = document.getElementById('so-vault-msg');
+        if (m) m.textContent = 'Testing key #' + kid + '…';
+        apiCall('vault/keys/test', 'POST', { id: kid }).then(function (r) {
+          if (m && r && r.data) m.textContent = r.data.ok ? ('Key OK (' + r.data.latency_ms + 'ms)') : ('Key failed: ' + (r.data.error || r.data.http_code));
+        });
+        return;
+      }
+      if (t.hasAttribute('data-vault-toggle')) {
+        apiCall('vault/keys/toggle', 'POST', { id: Number(t.getAttribute('data-vault-toggle')), is_enabled: t.getAttribute('data-en') === '1' }).then(loadVault);
+        return;
+      }
+      if (t.hasAttribute('data-vault-del')) {
+        apiCall('vault/keys/delete', 'POST', { id: Number(t.getAttribute('data-vault-del')) }).then(loadVault);
+        return;
+      }
+      if (t.hasAttribute('data-prov-toggle')) {
+        apiCall('vault/providers/toggle', 'POST', { provider: t.getAttribute('data-prov-toggle'), is_enabled: t.getAttribute('data-en') === '1' }).then(loadVault);
+        return;
+      }
+      if (t.hasAttribute('data-notif-ack')) {
+        var aid = Number(t.getAttribute('data-notif-ack'));
+        apiCall('notifications/ack', 'POST', { id: aid }).then(function () { var el = document.getElementById('so-n-' + aid); if (el) el.remove(); });
+        return;
+      }
+      if (t.hasAttribute('data-notif-dismiss')) {
+        var did = Number(t.getAttribute('data-notif-dismiss'));
+        apiCall('notifications/dismiss', 'POST', { id: did }).then(function () { var el = document.getElementById('so-n-' + did); if (el) el.remove(); });
+      }
+    });
   });
 })();
