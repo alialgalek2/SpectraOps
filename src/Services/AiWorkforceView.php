@@ -248,14 +248,14 @@ class AiWorkforceView
         ?>
         <div class="content">
           <section class="panel">
-            <div class="panel-head"><h2>Groq Agent Roster &amp; Kill-Switch</h2><small><?= count($agents) ?> agents</small></div>
+            <div class="panel-head"><h2>AI Workforce Agent Roster &amp; Kill-Switch</h2><small><?= count($agents) ?> agents</small></div>
             <div class="table-wrap">
               <table class="table" style="min-width:820px;">
                 <thead>
                   <tr>
                     <th scope="col">Agent</th>
                     <th scope="col">Dept</th>
-                    <th scope="col">Groq Model</th>
+                    <th scope="col">Model / Router</th>
                     <th scope="col">Heartbeat</th>
                     <th scope="col">Daily Token Usage</th>
                     <th scope="col">Approval</th>
@@ -288,7 +288,7 @@ class AiWorkforceView
                         </div>
                       </td>
                       <td><span class="tag"><?= so_e($ag['department']) ?></span></td>
-                      <td class="mono"><?= so_e($ag['model']) ?></td>
+                      <td class="mono"><?= $ag['model'] === 'auto' ? '<span class="pill pill-ok">Auto (Smart Router)</span>' : so_e($ag['model']) ?></td>
                       <td>
                         <span class="dot <?= $hbAlive ? 'dot-ok' : 'dot-dead' ?>"></span>
                         <span class="dim"><?= $hb !== '' ? so_e(substr($hb, 11, 8)) : 'Offline' ?></span>

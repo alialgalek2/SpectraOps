@@ -540,11 +540,16 @@ class CloudWorkerService
                 $firstProvider = (string)$cand['provider'];
             }
             try {
-                return $this->callLlmChat((string)$cand['model_key'], $messages, null, true, [
+                $res = $this->callLlmChat((string)$cand['model_key'], $messages, null, true, [
                     'provider' => (string)$cand['provider'],
                     'base_url' => (string)($cand['base_url'] ?? ''),
                     'api_key'  => (string)($cand['api_key'] ?? ''),
                 ]);
+                $content = trim((string)($res['data']['choices'][0]['message']['content'] ?? ''));
+                if ($content === '') {
+                    throw new RuntimeException("Empty LLM response from {$cand['provider']}/{$cand['model_key']}", 502);
+                }
+                return $res;
             } catch (\Throwable $e) {
                 $lastErr = $e;
                 $is429 = ((int)$e->getCode() === 429) || str_contains($e->getMessage(), '429') || stripos($e->getMessage(), 'rate limit') !== false;

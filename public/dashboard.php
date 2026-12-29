@@ -1300,7 +1300,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && in_array
 }
 
 // Action: AI Hotfix actions (draft, approve, reject, verify, advance, rollback, redraft)
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['hotfix_draft', 'hotfix_approve', 'hotfix_reject', 'hotfix_verify', 'hotfix_advance', 'hotfix_rollback', 'hotfix_redraft'], true)) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['hotfix_draft', 'hotfix_draft_ticket', 'hotfix_approve', 'hotfix_reject', 'hotfix_verify', 'hotfix_advance', 'hotfix_rollback', 'hotfix_redraft', 'hotfix_reset'], true)) {
     $hfAction = (string)$_POST['action'];
     $hfService = new HotfixService($pdo);
     $uid = (int)($_SESSION['fleet_user_id'] ?? 0);
@@ -1327,6 +1327,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
                 'msg'  => $mode === 'sync' ? "AI hotfix #{$hfId} drafted." : "AI hotfix #{$hfId} is drafting in the background.",
                 'type' => 'success',
             ];
+        } elseif ($hfAction === 'hotfix_draft_ticket') {
+            $ticketId = (int)($_POST['ticket_id'] ?? 0);
+            $res = $hfService->dispatchFromTicket($ticketId, $uid ?: null);
+            $hfId = (int)$res['hotfix_id'];
+            $_SESSION['flash_feedback'] = [
+                'msg'  => !empty($res['reused']) ? "Opened existing hotfix #{$hfId} for ticket #{$ticketId}." : "Dispatched support ticket #{$ticketId} to AI hotfix #{$hfId} ({$res['status']}).",
+                'type' => 'success',
+            ];
         } elseif ($hfAction === 'hotfix_approve') {
             $note = trim((string)($_POST['note'] ?? ''));
             $confirm = !empty($_POST['confirm_check']) && (($_POST['confirm'] ?? '') === 'true');
@@ -1347,6 +1355,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
         } elseif ($hfAction === 'hotfix_rollback') {
             $hfService->rollback($hfId, $uid, trim((string)($_POST['note'] ?? 'Rolled back manually')), false, $ip);
             $_SESSION['flash_feedback'] = ['msg' => "Hotfix #{$hfId} rolled back.", 'type' => 'info'];
+        } elseif ($hfAction === 'hotfix_reset') {
+            $res = $hfService->forceResetStage($hfId, $uid, $uRole, trim((string)($_POST['target_status'] ?? '')), trim((string)($_POST['note'] ?? '')), $ip);
+            $_SESSION['flash_feedback'] = ['msg' => "Hotfix #{$hfId} reset from {$res['previous']} to {$res['status']}.", 'type' => 'info'];
         } elseif ($hfAction === 'hotfix_redraft') {
             $hf = $hfService->getHotfix($hfId);
             $mode = 'background';
@@ -1406,7 +1417,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_starts_with((string)($_POST['ac
             $_SESSION['flash_feedback'] = ['msg' => "Agent status updated to {$res['status']}.", 'type' => 'success'];
         } elseif ($aiAction === 'ai_save_agent') {
             $agId = (int)($_POST['agent_id'] ?? 0);
-            $model = trim((string)($_POST['model'] ?? 'openai/gpt-oss-120b'));
+            $model = trim((string)($_POST['model'] ?? 'auto'));
             $limit = max(1000, (int)($_POST['daily_token_limit'] ?? 50000));
             $reqAppr = !empty($_POST['requires_approval']) ? 1 : 0;
             $prompt = trim((string)($_POST['system_prompt'] ?? ''));
@@ -2424,12 +2435,13 @@ $selectedHotfix = null;
 $selectedRollout = [];
 $hotfixPlan = null;
 $hotfixLoadError = false;
+$hotfixOpenTickets = [];
 try {
     $needsReviewHotfixCount = (int)$pdo->query("SELECT COUNT(*) FROM central_hotfixes WHERE status = 'needs_review'")->fetchColumn();
     if ($activePage === 'hotfix') {
         $hfSvc = new HotfixService($pdo);
         $hotfixQueue = $pdo->query("
-            SELECT h.id, h.error_id, h.deployment_id, h.product_id, h.status, h.diagnosis, h.confidence,
+            SELECT h.id, h.error_id, h.ticket_id, h.deployment_id, h.product_id, h.status, h.diagnosis, h.confidence,
                    h.lines_added, h.lines_removed, h.base_version, h.model, h.created_at,
                    e.error_message, e.file_path, e.line_number, e.occurrences,
                    d.client_name, p.product_name
@@ -2440,6 +2452,22 @@ try {
             ORDER BY h.id DESC
             LIMIT 100
         ")->fetchAll(PDO::FETCH_ASSOC);
+        try {
+            $hotfixOpenTickets = $pdo->query("
+                SELECT t.id, t.ticket_reference, t.subject, t.priority, t.status, t.requester_name, t.created_at, d.client_name
+                FROM central_support_tickets t
+                JOIN central_deployments d ON t.deployment_id = d.id
+                WHERE t.status IN ('open', 'in_progress')
+                  AND NOT EXISTS (
+                      SELECT 1 FROM central_hotfixes h
+                      WHERE h.ticket_id = t.id AND h.status IN ('drafting','needs_review','approved','rolling_out','verifying')
+                  )
+                ORDER BY t.id DESC
+                LIMIT 50
+            ")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {
+            $hotfixOpenTickets = [];
+        }
         $reqHfId = (int)($_GET['id'] ?? 0);
         if ($reqHfId > 0) {
             $selectedHotfix = $hfSvc->getHotfix($reqHfId);
@@ -3382,6 +3410,14 @@ if ($filterStatus !== 'all') {
             <td class="col-actions">
               <div class="row-actions" style="opacity:1">
                 <?php if ($st === 'open' || $st === 'in_progress'): ?>
+                  <?php if ($isAdmin): ?>
+                    <form method="post" action="dashboard.php?page=hotfix" class="inline">
+                      <input type="hidden" name="action" value="hotfix_draft_ticket">
+                      <input type="hidden" name="ticket_id" value="<?= (int)$t['id'] ?>">
+                      <input type="hidden" name="csrf_token" value="<?= so_e((string)($_SESSION['csrf_token'] ?? '')) ?>">
+                      <button type="submit" class="btn btn-sm btn-primary"><?= so_icon('cpu') ?>Draft Hotfix</button>
+                    </form>
+                  <?php endif; ?>
                   <a class="btn btn-sm" href="?resolve_ticket=<?= urlencode($tRef) ?>&status=resolved&page=tickets">Resolve</a>
                   <a class="btn btn-sm btn-ghost" href="?resolve_ticket=<?= urlencode($tRef) ?>&status=closed&page=tickets">Close</a>
                 <?php else: ?>
@@ -3512,7 +3548,7 @@ if ($filterStatus !== 'all') {
 
 <?php elseif ($activePage === 'hotfix'): ?>
 <!-- ================= VIEW: AI HOTFIX ================= -->
-<?= HotfixView::renderPage($hotfixQueue, $selectedHotfix, $selectedRollout, $hotfixPlan, $isAdmin, (string)($_SESSION['csrf_token'] ?? ''), $hotfixLoadError) ?>
+<?= HotfixView::renderPage($hotfixQueue, $selectedHotfix, $selectedRollout, $hotfixPlan, $isAdmin, (string)($_SESSION['csrf_token'] ?? ''), $hotfixLoadError, $hotfixOpenTickets ?? []) ?>
 
 <?php elseif ($activePage === 'ai_commander'): ?>
 <!-- ================= VIEW: AI EXECUTIVE COMMANDER ================= -->
@@ -4239,13 +4275,16 @@ if ($filterStatus !== 'all') {
         <input type="hidden" name="csrf_token" value="<?= so_e((string)($_SESSION['csrf_token'] ?? '')) ?>">
         <div class="field-row">
           <div class="field">
-            <label for="ai-agent-model">Groq Model</label>
+            <label for="ai-agent-model">Model / Smart Router</label>
             <select class="select" id="ai-agent-model" name="model">
-              <option value="openai/gpt-oss-120b" selected>OpenAI GPT-OSS 120B (Default — Fast Reasoning &amp; Replies)</option>
-              <option value="qwen/qwen3.8-27b">Qwen 3.8 27B (Bilingual Arabic/English &amp; Proposals)</option>
-              <option value="openai/gpt-oss-20b">OpenAI GPT-OSS 20B (Ultra-Fast Summaries &amp; Briefings)</option>
-              <option value="llama-3.3-70b-versatile">Llama 3.3 70B Versatile</option>
-              <option value="gemini-3.8-flash">Gemini 3.8 Flash (Fast, Multimodal)</option>
+              <option value="auto" selected>Auto (Friday Smart Router — Groq / OpenAI / Gemini)</option>
+              <option value="openai/gpt-oss-120b">Groq · GPT-OSS 120B (Fast Reasoning &amp; Replies)</option>
+              <option value="qwen/qwen3.8-27b">Groq · Qwen 3.8 27B (Bilingual Arabic/English &amp; Proposals)</option>
+              <option value="openai/gpt-oss-20b">Groq · GPT-OSS 20B (Ultra-Fast Summaries &amp; Briefings)</option>
+              <option value="gpt-4o-mini">OpenAI · GPT-4o Mini (Balanced Reasoning)</option>
+              <option value="gpt-4o">OpenAI · GPT-4o (Flagship Reasoning)</option>
+              <option value="gemini-3.8-flash">Gemini · 3.8 Flash (Fast, Multimodal)</option>
+              <option value="gemini-3.8-pro">Gemini · 3.8 Pro (Balanced Multimodal)</option>
             </select>
           </div>
           <div class="field">

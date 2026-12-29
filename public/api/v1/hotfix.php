@@ -143,6 +143,22 @@ try {
             echo json_encode(['status' => 'success', 'data' => ['hotfix_id' => $hfId, 'state' => $updated['status'] ?? ($mode === 'sync' ? 'needs_review' : 'drafting')]]);
             break;
 
+        case 'draft_ticket':
+            if ($method !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'Method not allowed']);
+                exit;
+            }
+            $ticketId = (int)($input['ticket_id'] ?? 0);
+            if ($ticketId <= 0) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Valid ticket_id is required.']);
+                exit;
+            }
+            $res = $service->dispatchFromTicket($ticketId, $userId ?: null);
+            echo json_encode(['status' => 'success', 'data' => $res]);
+            break;
+
         case 'approve':
             if ($method !== 'POST') {
                 http_response_code(405);
@@ -229,6 +245,24 @@ try {
             $mode = $service->dispatchDraftWorker($errorId, $id, $userId ?: null);
             $updated = $service->getHotfix($id);
             echo json_encode(['status' => 'success', 'data' => ['hotfix_id' => $id, 'state' => $updated['status'] ?? ($mode === 'sync' ? 'needs_review' : 'drafting')]]);
+            break;
+
+        case 'reset':
+            if ($method !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'Method not allowed']);
+                exit;
+            }
+            $id = (int)($input['id'] ?? 0);
+            $res = $service->forceResetStage(
+                $id,
+                $userId,
+                $userRole,
+                trim((string)($input['target_status'] ?? '')),
+                trim((string)($input['note'] ?? '')),
+                $ip
+            );
+            echo json_encode(['status' => 'success', 'data' => $res]);
             break;
 
         default:

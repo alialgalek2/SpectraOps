@@ -516,6 +516,52 @@ class CommanderToolRegistry
                 ],
                 'required' => ['user_id', 'role'],
             ]),
+            // ---- Self-Healing Diagnostics, Logs & Support Ticket Control ----
+            $this->fn('read_system_logs', 'Read SpectraOps logs (storage/logs/*.log), recent ai_cloud_worker_runs, stuck ai_tasks, and stalled central_hotfixes.', [
+                'type' => 'object',
+                'properties' => [
+                    'log_file' => ['type' => 'string', 'description' => 'Optional filename inside storage/logs/ (e.g. ai_dispatch.log)'],
+                    'lines'    => ['type' => 'integer', 'description' => 'Tail line count (default 40, max 120)'],
+                ],
+            ]),
+            $this->fn('run_health_diagnostics', 'Run SpectraOps health check (DB connectivity, stuck drafting hotfixes, failed/queued ai_tasks, open errors, LLM provider key readiness). Set auto_heal=true to re-queue 429 tasks and recover stale drafting hotfixes (audited).', [
+                'type' => 'object',
+                'properties' => [
+                    'auto_heal' => ['type' => 'boolean', 'description' => 'Automatically re-queue HTTP 429 tasks and recover stale drafting hotfixes'],
+                ],
+            ]),
+            $this->fn('retry_or_reset_hotfix', 'Retry drafting or force-reset a stuck/failed AI Hotfix run (audited).', [
+                'type' => 'object',
+                'properties' => [
+                    'hotfix_id'     => ['type' => 'integer'],
+                    'mode'          => ['type' => 'string', 'enum' => ['retry', 'reset'], 'description' => 'retry re-runs drafting; reset changes stage status'],
+                    'target_status' => ['type' => 'string', 'enum' => ['needs_review', 'failed', 'rejected'], 'description' => 'Optional target status when mode=reset'],
+                    'note'          => ['type' => 'string'],
+                ],
+                'required' => ['hotfix_id', 'mode'],
+            ]),
+            $this->fn('list_support_tickets', 'List client support tickets from central_support_tickets.', [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'enum' => ['open', 'in_progress', 'resolved', 'closed']],
+                    'limit'  => ['type' => 'integer'],
+                ],
+            ]),
+            $this->fn('update_support_ticket', 'Update the status of a support ticket in central_support_tickets (audited).', [
+                'type' => 'object',
+                'properties' => [
+                    'ticket_id' => ['type' => 'integer'],
+                    'status'    => ['type' => 'string', 'enum' => ['open', 'in_progress', 'resolved', 'closed']],
+                ],
+                'required' => ['ticket_id', 'status'],
+            ]),
+            $this->fn('dispatch_ticket_to_hotfix', 'Dispatch an open/in_progress support ticket directly into the AI Hotfix drafting pipeline (audited).', [
+                'type' => 'object',
+                'properties' => [
+                    'ticket_id' => ['type' => 'integer'],
+                ],
+                'required' => ['ticket_id'],
+            ]),
         ];
     }
 
@@ -595,6 +641,12 @@ class CommanderToolRegistry
             'update_tenant'             => $this->updateTenant($args),
             'list_users'                => $this->listUsers((int)($args['limit'] ?? 30)),
             'manage_user_role'          => $this->manageUserRole((int)($args['user_id'] ?? 0), (string)($args['role'] ?? '')),
+            'read_system_logs'          => $this->readSystemLogs($args),
+            'run_health_diagnostics'    => $this->runHealthDiagnostics(!empty($args['auto_heal']), $userId),
+            'retry_or_reset_hotfix'     => $this->retryOrResetHotfix($args, $userId),
+            'list_support_tickets'      => $this->listSupportTickets($args),
+            'update_support_ticket'     => $this->updateSupportTicket((int)($args['ticket_id'] ?? 0), (string)($args['status'] ?? '')),
+            'dispatch_ticket_to_hotfix' => $this->dispatchTicketToHotfix((int)($args['ticket_id'] ?? 0), $userId),
             default                     => ['ok' => false, 'error' => "Unknown tool: {$toolName}"],
         };
 
@@ -605,7 +657,8 @@ class CommanderToolRegistry
             'create_license', 'manage_client_license', 'create_tenant', 'update_tenant',
             'manage_user_role', 'switch_commander_brain', 'delete_paired_device', 'delete_ticket',
             'delete_error_log', 'delete_fleet_deployment', 'delete_license_or_order',
-            'delete_connection_channel', 'purge_stale_records',
+            'delete_connection_channel', 'purge_stale_records', 'run_health_diagnostics',
+            'retry_or_reset_hotfix', 'update_support_ticket', 'dispatch_ticket_to_hotfix',
         ];
         if (in_array($toolName, $mutatingTools, true)) {
             $this->recordAdminAudit($toolName, $args, $result, $userId, $sessionId);
@@ -906,7 +959,18 @@ class CommanderToolRegistry
             $now = $this->nowExpr();
             $this->pdo->prepare("INSERT INTO central_hotfixes (error_id, deployment_id, product_id, status, base_version, created_at, updated_at) VALUES (?, ?, ?, 'drafting', ?, {$now}, {$now})")
                 ->execute([$errorId, (int)$err['deployment_id'], (int)$err['product_id'], (string)($err['current_version'] ?? '1.0.0')]);
-            return ['ok' => true, 'hotfix_id' => (int)$this->pdo->lastInsertId(), 'status' => 'drafting', 'error_id' => $errorId];
+            $hfId = (int)$this->pdo->lastInsertId();
+            require_once dirname(__DIR__) . '/Hotfix/HotfixService.php';
+            $hfSvc = new \FleetHub\Hotfix\HotfixService($this->pdo);
+            $mode = $hfSvc->dispatchDraftWorker($errorId, $hfId, null);
+            $row = $hfSvc->getHotfix($hfId);
+            return [
+                'ok'        => true,
+                'hotfix_id' => $hfId,
+                'mode'      => $mode,
+                'status'    => $row['status'] ?? 'drafting',
+                'error_id'  => $errorId,
+            ];
         } catch (\Throwable $e) {
             return ['ok' => false, 'error' => $e->getMessage()];
         }
@@ -1937,6 +2001,169 @@ class CommanderToolRegistry
         $st = $this->pdo->prepare("UPDATE central_users SET role = ?, updated_at = {$now} WHERE id = ?");
         $st->execute([$role, $userId]);
         return ['ok' => $st->rowCount() > 0, 'user_id' => $userId, 'role' => $role];
+    }
+
+    private function readSystemLogs(array $args): array
+    {
+        $logDir = dirname(__DIR__, 2) . '/storage/logs';
+        $linesLimit = max(5, min(120, (int)($args['lines'] ?? 40)));
+        $requested = basename(trim((string)($args['log_file'] ?? '')));
+        $files = [];
+        $tail = [];
+        if (is_dir($logDir)) {
+            foreach (glob($logDir . '/*.log') ?: [] as $fp) {
+                $files[] = basename($fp);
+            }
+            $target = $requested !== '' ? ($logDir . '/' . $requested) : ($logDir . '/ai_dispatch.log');
+            if (is_file($target) && is_readable($target)) {
+                $all = @file($target, FILE_IGNORE_NEW_LINES) ?: [];
+                $tail = array_slice($all, -$linesLimit);
+            }
+        }
+
+        $workerRuns = [];
+        $stuckTasks = [];
+        $stuckHotfixes = [];
+        try {
+            $workerRuns = $this->pdo->query("SELECT id, run_source, tasks_claimed, tasks_completed, tasks_failed, duration_ms, status, error_message, created_at FROM ai_cloud_worker_runs ORDER BY id DESC LIMIT 10")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {}
+        try {
+            $stuckTasks = $this->pdo->query("SELECT id, agent_id, status, error_message, started_at, completed_at FROM ai_tasks WHERE status IN ('failed','processing') ORDER BY id DESC LIMIT 15")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {}
+        try {
+            $stuckHotfixes = $this->pdo->query("SELECT id, error_id, status, model, current_step, diagnosis, updated_at FROM central_hotfixes WHERE status IN ('drafting','failed') ORDER BY id DESC LIMIT 15")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {}
+
+        return [
+            'ok'             => true,
+            'log_files'      => $files,
+            'log_tail'       => $tail,
+            'worker_runs'    => $workerRuns,
+            'stuck_tasks'    => $stuckTasks,
+            'stuck_hotfixes' => $stuckHotfixes,
+        ];
+    }
+
+    private function runHealthDiagnostics(bool $autoHeal, int $userId): array
+    {
+        $driver = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $report = [
+            'ok'             => true,
+            'db_driver'      => $driver,
+            'providers'      => [
+                'groq'   => trim((string)(getenv('GROQ_API_KEY') ?: '')) !== '',
+                'openai' => trim((string)(getenv('OPENAI_API_KEY') ?: '')) !== '',
+                'gemini' => trim((string)(getenv('GEMINI_API_KEY') ?: '')) !== '',
+            ],
+            'counts'         => [],
+            'healed_actions' => [],
+        ];
+
+        try {
+            $report['counts']['open_errors'] = (int)$this->pdo->query("SELECT COUNT(*) FROM central_error_logs WHERE status = 'open'")->fetchColumn();
+            $report['counts']['open_tickets'] = (int)$this->pdo->query("SELECT COUNT(*) FROM central_support_tickets WHERE status IN ('open','in_progress')")->fetchColumn();
+            $report['counts']['drafting_hotfixes'] = (int)$this->pdo->query("SELECT COUNT(*) FROM central_hotfixes WHERE status = 'drafting'")->fetchColumn();
+            $report['counts']['failed_hotfixes'] = (int)$this->pdo->query("SELECT COUNT(*) FROM central_hotfixes WHERE status = 'failed'")->fetchColumn();
+            $report['counts']['queued_ai_tasks'] = (int)$this->pdo->query("SELECT COUNT(*) FROM ai_tasks WHERE status = 'queued'")->fetchColumn();
+            $report['counts']['failed_ai_tasks'] = (int)$this->pdo->query("SELECT COUNT(*) FROM ai_tasks WHERE status = 'failed'")->fetchColumn();
+            $report['counts']['agents_on_auto'] = (int)$this->pdo->query("SELECT COUNT(*) FROM ai_agents WHERE model = 'auto'")->fetchColumn();
+        } catch (\Throwable $e) {
+            $report['count_warning'] = $e->getMessage();
+        }
+
+        if ($autoHeal) {
+            try {
+                $requeued = $this->pdo->exec("UPDATE ai_tasks SET status = 'queued', error_message = NULL, started_at = NULL, completed_at = NULL WHERE status = 'failed' AND error_message LIKE '%HTTP 429%'");
+                if ($requeued > 0) {
+                    $report['healed_actions'][] = "Re-queued {$requeued} HTTP 429 failed AI task(s).";
+                }
+            } catch (\Throwable) {}
+
+            try {
+                require_once dirname(__DIR__) . '/Hotfix/HotfixService.php';
+                $hfSvc = new \FleetHub\Hotfix\HotfixService($this->pdo);
+                $staleIds = $this->pdo->query("SELECT id FROM central_hotfixes WHERE status = 'drafting' ORDER BY id ASC LIMIT 5")->fetchAll(PDO::FETCH_COLUMN);
+                foreach ($staleIds as $hid) {
+                    $res = $hfSvc->recoverStaleDraft((int)$hid, 45);
+                    if ($res && ($res['status'] ?? '') !== 'drafting') {
+                        $report['healed_actions'][] = "Recovered stalled hotfix #{$hid} -> {$res['status']}.";
+                    }
+                }
+            } catch (\Throwable $e) {
+                $report['healed_actions'][] = 'Hotfix recovery error: ' . $e->getMessage();
+            }
+        }
+
+        return $report;
+    }
+
+    private function retryOrResetHotfix(array $args, int $userId): array
+    {
+        $hfId = (int)($args['hotfix_id'] ?? 0);
+        $mode = strtolower(trim((string)($args['mode'] ?? 'retry')));
+        if ($hfId <= 0) {
+            return ['ok' => false, 'error' => 'Valid hotfix_id is required.'];
+        }
+        require_once dirname(__DIR__) . '/Hotfix/HotfixService.php';
+        $hfSvc = new \FleetHub\Hotfix\HotfixService($this->pdo);
+        $hf = $hfSvc->getHotfix($hfId);
+        if (!$hf) {
+            return ['ok' => false, 'error' => "Hotfix #{$hfId} not found."];
+        }
+
+        if ($mode === 'reset') {
+            $res = $hfSvc->forceResetStage($hfId, $userId, 'admin', (string)($args['target_status'] ?? ''), (string)($args['note'] ?? 'Reset by Friday'), 'friday');
+            return ['ok' => true] + $res;
+        }
+
+        $now = $this->nowExpr();
+        $this->pdo->prepare("UPDATE central_hotfixes SET status = 'drafting', updated_at = {$now} WHERE id = ?")->execute([$hfId]);
+        $dispatchMode = $hfSvc->dispatchDraftWorker((int)$hf['error_id'], $hfId, $userId ?: null);
+        $updated = $hfSvc->getHotfix($hfId);
+        return [
+            'ok'        => true,
+            'hotfix_id' => $hfId,
+            'mode'      => $dispatchMode,
+            'status'    => $updated['status'] ?? 'drafting',
+            'diagnosis' => $updated['diagnosis'] ?? null,
+        ];
+    }
+
+    private function listSupportTickets(array $args): array
+    {
+        $limit = max(1, min(100, (int)($args['limit'] ?? 30)));
+        $status = trim((string)($args['status'] ?? ''));
+        if ($status !== '' && in_array($status, ['open', 'in_progress', 'resolved', 'closed'], true)) {
+            $st = $this->pdo->prepare("SELECT t.id, t.ticket_reference, t.subject, t.priority, t.status, t.requester_name, t.created_at, d.client_name FROM central_support_tickets t LEFT JOIN central_deployments d ON t.deployment_id = d.id WHERE t.status = ? ORDER BY t.id DESC LIMIT {$limit}");
+            $st->execute([$status]);
+            $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+        } else {
+            $rows = $this->pdo->query("SELECT t.id, t.ticket_reference, t.subject, t.priority, t.status, t.requester_name, t.created_at, d.client_name FROM central_support_tickets t LEFT JOIN central_deployments d ON t.deployment_id = d.id ORDER BY t.id DESC LIMIT {$limit}")->fetchAll(PDO::FETCH_ASSOC);
+        }
+        return ['ok' => true, 'count' => count($rows), 'tickets' => $rows];
+    }
+
+    private function updateSupportTicket(int $ticketId, string $status): array
+    {
+        $status = strtolower(trim($status));
+        if ($ticketId <= 0 || !in_array($status, ['open', 'in_progress', 'resolved', 'closed'], true)) {
+            return ['ok' => false, 'error' => 'Valid ticket_id and status (open, in_progress, resolved, closed) are required.'];
+        }
+        $now = $this->nowExpr();
+        $st = $this->pdo->prepare("UPDATE central_support_tickets SET status = ?, updated_at = {$now} WHERE id = ?");
+        $st->execute([$status, $ticketId]);
+        return ['ok' => $st->rowCount() > 0, 'ticket_id' => $ticketId, 'status' => $status];
+    }
+
+    private function dispatchTicketToHotfix(int $ticketId, int $userId): array
+    {
+        if ($ticketId <= 0) {
+            return ['ok' => false, 'error' => 'Valid ticket_id is required.'];
+        }
+        require_once dirname(__DIR__) . '/Hotfix/HotfixService.php';
+        $hfSvc = new \FleetHub\Hotfix\HotfixService($this->pdo);
+        $res = $hfSvc->dispatchFromTicket($ticketId, $userId ?: null);
+        return ['ok' => true] + $res;
     }
 
     private function nowExpr(): string

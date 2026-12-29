@@ -78,7 +78,8 @@ class HotfixView
         ?array $plan,
         bool $isAdmin,
         string $csrfToken,
-        bool $loadError = false
+        bool $loadError = false,
+        array $openTickets = []
     ): string {
         ob_start();
 
@@ -189,6 +190,38 @@ class HotfixView
                         <span class="<?= $icCls ?>"><?= so_icon($icName) ?></span>
                         <span><?= so_e($chk['name'] ?? '') ?><span class="sub"><?= so_e($chk['detail'] ?? '') ?></span></span>
                         <span class="dim nowrap"><?= so_e($chk['duration'] ?? ($cSt === 'warn' ? 'Review' : '')) ?></span>
+                      </li>
+                    <?php endforeach; ?>
+                  <?php endif; ?>
+                </ul>
+              </section>
+
+              <!-- Live Process Monitor & Activity Log -->
+              <?php
+                $activityLog = json_decode((string)($hf['activity_log_json'] ?? '[]'), true);
+                if (!is_array($activityLog)) {
+                    $activityLog = [];
+                }
+                $currentStep = (string)($hf['current_step'] ?? $status);
+              ?>
+              <section class="panel" id="hf-monitor" aria-labelledby="hf-m">
+                <div class="panel-head">
+                  <h2 id="hf-m">Process monitor &amp; activity log</h2>
+                  <small>Step: <span class="mono" id="hf-monitor-step"><?= so_e($currentStep) ?></span></small>
+                </div>
+                <ul class="checks" id="hf-monitor-list">
+                  <?php if (empty($activityLog)): ?>
+                    <li><span class="ic-warn"><?= so_icon('terminal') ?></span><span>No activity logged yet<span class="sub">Click Regenerate Patch to run a fresh pass with live step tracking.</span></span><span class="dim nowrap">—</span></li>
+                  <?php else: ?>
+                    <?php foreach (array_reverse($activityLog) as $entry):
+                      $lvl = (string)($entry['level'] ?? 'info');
+                      $icCls = $lvl === 'ok' ? 'ic-ok' : ($lvl === 'error' ? 'ic-fail' : 'ic-warn');
+                      $icName = $lvl === 'ok' ? 'circle-check' : ($lvl === 'error' ? 'circle-x' : 'terminal');
+                    ?>
+                      <li>
+                        <span class="<?= $icCls ?>"><?= so_icon($icName) ?></span>
+                        <span><strong><?= so_e((string)($entry['step'] ?? 'step')) ?></strong><span class="sub"><?= so_e((string)($entry['message'] ?? '')) ?></span></span>
+                        <span class="dim nowrap mono"><?= so_e(substr((string)($entry['ts'] ?? ''), 11, 8)) ?></span>
                       </li>
                     <?php endforeach; ?>
                   <?php endif; ?>
@@ -320,7 +353,13 @@ class HotfixView
                       <input type="hidden" name="action" value="hotfix_redraft">
                       <input type="hidden" name="hotfix_id" value="<?= $hfId ?>">
                       <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
-                      <button type="submit" class="btn btn-primary"><?= so_icon('refresh-cw') ?>Regenerate Patch</button>
+                      <button type="submit" class="btn btn-primary"><?= so_icon('refresh-cw') ?>Retry / Regenerate Patch</button>
+                    </form>
+                    <form method="post" action="dashboard.php?page=hotfix&id=<?= $hfId ?>">
+                      <input type="hidden" name="action" value="hotfix_reset">
+                      <input type="hidden" name="hotfix_id" value="<?= $hfId ?>">
+                      <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                      <button type="submit" class="btn"><?= so_icon('rotate-cw') ?>Force Reset Stage</button>
                     </form>
                     <form method="post" action="dashboard.php?page=hotfix&id=<?= $hfId ?>">
                       <input type="hidden" name="action" value="hotfix_reject">
@@ -347,6 +386,7 @@ class HotfixView
                 <thead>
                   <tr>
                     <th scope="col">Incident</th>
+                    <th scope="col">Source</th>
                     <th scope="col">System</th>
                     <th scope="col">State</th>
                     <th scope="col" class="num">Confidence</th>
@@ -361,9 +401,11 @@ class HotfixView
                         'needs_review', 'rolling_out', 'verifying' => 'pill-warn',
                         default => 'pill-dead',
                     };
+                    $isTicket = !empty($qRow['ticket_id']);
                   ?>
                     <tr class="<?= $qSt === 'needs_review' ? 'row-crit' : '' ?>">
                       <td><a href="?page=hotfix&id=<?= (int)$qRow['id'] ?>"><strong><?= so_e($qRow['error_message'] ?? 'Incident #' . (int)$qRow['error_id']) ?></strong></a></td>
+                      <td><span class="pill <?= $isTicket ? 'pill-info' : 'pill-warn' ?>"><?= $isTicket ? 'Support Ticket' : 'Error' ?></span></td>
                       <td class="dim"><?= so_e($qRow['client_name'] ?? '') ?></td>
                       <td><span class="pill <?= $qPill ?>"><?= so_e(str_replace('_', ' ', $qSt)) ?></span></td>
                       <td class="num"><?= !empty($qRow['confidence']) ? (int)$qRow['confidence'] . '%' : '—' ?></td>
@@ -374,6 +416,57 @@ class HotfixView
               </table>
             </div>
           </section>
+
+          <?php if (!empty($openTickets)): ?>
+          <!-- Support Tickets Ready for Hotfix Dispatch -->
+          <section class="panel" aria-labelledby="hf-tk">
+            <div class="panel-head">
+              <h2 id="hf-tk">Open support tickets</h2>
+              <small><?= count($openTickets) ?> ready for AI hotfix</small>
+            </div>
+            <div class="table-wrap">
+              <table class="table" style="min-width:640px">
+                <thead>
+                  <tr>
+                    <th scope="col">Ticket</th>
+                    <th scope="col">System</th>
+                    <th scope="col">Priority</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" class="col-actions"><span class="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <?php foreach ($openTickets as $tk):
+                    $tkPr = strtolower((string)($tk['priority'] ?? 'medium'));
+                    $tkPrCls = in_array($tkPr, ['urgent', 'critical'], true) ? 'pill-crit' : ($tkPr === 'high' ? 'pill-warn' : 'pill-info');
+                  ?>
+                    <tr>
+                      <td>
+                        <div class="cell-main">
+                          <strong><?= so_e((string)($tk['subject'] ?? 'Ticket')) ?></strong>
+                          <span class="cell-sub"><?= so_e((string)($tk['ticket_reference'] ?? '')) ?> · <?= so_e((string)($tk['requester_name'] ?? '')) ?></span>
+                        </div>
+                      </td>
+                      <td class="dim"><?= so_e((string)($tk['client_name'] ?? '')) ?></td>
+                      <td><span class="pill <?= $tkPrCls ?>"><?= so_e($tkPr) ?></span></td>
+                      <td><span class="pill pill-info"><?= so_e((string)($tk['status'] ?? 'open')) ?></span></td>
+                      <td class="col-actions">
+                        <?php if ($isAdmin): ?>
+                          <form method="post" action="dashboard.php?page=hotfix" class="inline">
+                            <input type="hidden" name="action" value="hotfix_draft_ticket">
+                            <input type="hidden" name="ticket_id" value="<?= (int)$tk['id'] ?>">
+                            <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
+                            <button type="submit" class="btn btn-sm btn-primary"><?= so_icon('cpu') ?>Draft Hotfix from Ticket</button>
+                          </form>
+                        <?php endif; ?>
+                      </td>
+                    </tr>
+                  <?php endforeach; ?>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <?php endif; ?>
         </div>
         <?php
         return (string)ob_get_clean();

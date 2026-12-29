@@ -35,7 +35,7 @@ class HotfixService
         ?string $packagesDir = null
     ) {
         $this->pdo = $pdo;
-        $this->ai = $ai ?? new ProviderAiClient();
+        $this->ai = $ai ?? new ProviderAiClient(null, null, null, $pdo);
         $this->redactor = $redactor ?? new Redactor();
         $this->validator = $validator ?? new DiffValidator();
         $this->signer = $signer;
@@ -80,12 +80,14 @@ class HotfixService
             $ins->execute([$errorId, $deploymentId, $productId, $baseVersion, $modelName, $triggeredByUserId]);
             $hotfixId = (int)$this->pdo->lastInsertId();
         }
+        $this->appendActivity($hotfixId, 'init', "Drafting started for error #{$errorId} ({$err['product_slug']} v{$baseVersion})");
 
         // 1. Check if config/infrastructure issue (not patchable in code)
         $configReason = $this->detectNonPatchableIssue((string)$err['error_message'], (string)($err['stack_trace'] ?? ''));
         if ($configReason !== null) {
             $this->pdo->prepare("UPDATE central_hotfixes SET status = 'no_fix', diagnosis = ?, confidence = 0, updated_at = " . $this->nowExpr() . " WHERE id = ?")
                 ->execute([$configReason, $hotfixId]);
+            $this->appendActivity($hotfixId, 'no_fix', $configReason, 'warn');
             $this->recordAudit($hotfixId, $triggeredByUserId, 'drafted', $configReason);
             return $hotfixId;
         }
@@ -93,6 +95,7 @@ class HotfixService
         // 2. Prepare temporary source copy from release package or codebase
         $tempDir = $this->createTempDir('so_hf_' . $hotfixId . '_');
         try {
+            $this->appendActivity($hotfixId, 'source_prep', "Preparing release source for {$err['product_slug']} v{$baseVersion}");
             $sourceReady = $this->prepareReleaseSource($productId, (string)$err['product_slug'], $baseVersion, $tempDir);
             $relFile = ltrim(str_replace('\\', '/', trim((string)($err['file_path'] ?? ''))), './');
             $lineNum = (int)($err['line_number'] ?? 0);
@@ -105,7 +108,14 @@ class HotfixService
 
             $prompt = $this->buildPrompt($redactedMsg, $redactedTrace, $relFile, $lineNum, $codeWindow, (string)$err['product_slug'], $baseVersion);
 
+            $this->appendActivity($hotfixId, 'ai_request', "Requesting patch synthesis via Smart Router ({$modelName})");
             $aiOutput = $this->ai->generatePatch($prompt);
+            $actualModel = $this->ai->getModelName();
+            if ($actualModel !== '' && $actualModel !== $modelName) {
+                $modelName = $actualModel;
+                $this->pdo->prepare("UPDATE central_hotfixes SET model = ? WHERE id = ?")->execute([$modelName, $hotfixId]);
+            }
+            $this->appendActivity($hotfixId, 'diff_validate', "Received AI response from {$modelName}; validating unified diff", 'ok');
             $diagnosis = trim((string)($aiOutput['diagnosis'] ?? ''));
             $confidence = max(0, min(100, (int)($aiOutput['confidence'] ?? 0)));
 
@@ -116,11 +126,13 @@ class HotfixService
                 $reason = $val['reason'] ?: 'Patch validation failed.';
                 $this->pdo->prepare("UPDATE central_hotfixes SET status = ?, diagnosis = ?, confidence = ?, updated_at = " . $this->nowExpr() . " WHERE id = ?")
                     ->execute([$status, $diagnosis !== '' ? "{$diagnosis} ({$reason})" : $reason, $confidence, $hotfixId]);
+                $this->appendActivity($hotfixId, $status, $reason, $status === 'no_fix' ? 'warn' : 'error');
                 $this->recordAudit($hotfixId, $triggeredByUserId, 'drafted', $reason);
                 return $hotfixId;
             }
 
             // 4. Apply diff to temporary copy
+            $this->appendActivity($hotfixId, 'diff_apply', 'Applying proposed diff to isolated workspace');
             $changedFiles = [];
             $combinedDiff = [];
             $applyError = null;
@@ -149,14 +161,17 @@ class HotfixService
                     : ($diagnosis . ' (Diff apply failed: ' . $applyError . ')');
                 $this->pdo->prepare("UPDATE central_hotfixes SET status = ?, diagnosis = ?, confidence = ?, patch_diff = ?, updated_at = " . $this->nowExpr() . " WHERE id = ?")
                     ->execute([$nextStatus, $msg, $confidence, implode("\n", $combinedDiff), $hotfixId]);
+                $this->appendActivity($hotfixId, $nextStatus, $applyError, $alreadyFixedInSource ? 'warn' : 'error');
                 $this->recordAudit($hotfixId, $triggeredByUserId, 'drafted', $alreadyFixedInSource ? $applyError : ('Diff apply failed: ' . $applyError));
                 return $hotfixId;
             }
 
             // 5. Run safety checks
+            $this->appendActivity($hotfixId, 'safety_checks', 'Running syntax, scope, and safety checks');
             $checks = $this->runSafetyChecks($tempDir, $changedFiles, $val['lines_added'], $val['lines_removed'], $combinedDiff);
 
             // 6. Build signed hotfix zip package outside web root
+            $this->appendActivity($hotfixId, 'package_sign', 'Building signed hotfix archive');
             [$pkgPath, $pkgSha256, $signature, $signCheck] = $this->buildSignedPackage($hotfixId, (string)$err['product_slug'], $baseVersion, $tempDir, $changedFiles);
             $checks[] = $signCheck;
 
@@ -189,8 +204,12 @@ class HotfixService
                 $hotfixId,
             ]);
 
+            $this->appendActivity($hotfixId, 'needs_review', "Patch ready for review ({$confidence}% confidence, " . count($changedFiles) . ' file(s))', 'ok');
             $this->recordAudit($hotfixId, $triggeredByUserId, 'drafted', "Drafted patch ({$confidence}% confidence)");
             return $hotfixId;
+        } catch (\Throwable $e) {
+            $this->appendActivity($hotfixId, 'failed', 'Drafting error: ' . $e->getMessage(), 'error');
+            throw $e;
         } finally {
             $this->removeTempDir($tempDir);
         }
@@ -290,6 +309,7 @@ class HotfixService
         }
         $this->pdo->prepare("UPDATE central_hotfixes SET status = 'rejected', updated_at = " . $this->nowExpr() . " WHERE id = ?")
             ->execute([$hotfixId]);
+        $this->syncTicketStatus($hotfixId, 'rejected');
         $this->recordAudit($hotfixId, $userId, 'rejected', trim($note) ?: 'Rejected by administrator', $ip);
     }
 
@@ -313,6 +333,7 @@ class HotfixService
         if ($currentWave === null) {
             $this->pdo->prepare("UPDATE central_hotfixes SET status = 'shipped', updated_at = " . $this->nowExpr() . " WHERE id = ?")
                 ->execute([$hotfixId]);
+            $this->syncTicketStatus($hotfixId, 'shipped');
             return ['status' => 'shipped', 'wave' => null];
         }
 
@@ -334,6 +355,7 @@ class HotfixService
             if (!$hasNext2) {
                 $this->pdo->prepare("UPDATE central_hotfixes SET status = 'shipped', updated_at = " . $this->nowExpr() . " WHERE id = ?")
                     ->execute([$hotfixId]);
+                $this->syncTicketStatus($hotfixId, 'shipped');
                 $this->recordAudit($hotfixId, $userId, 'wave_advanced', "All waves verified; hotfix shipped", $ip);
                 return ['status' => 'shipped', 'wave' => null];
             }
@@ -430,6 +452,7 @@ class HotfixService
 
         $this->pdo->prepare("UPDATE central_hotfixes SET status = ?, updated_at = {$now} WHERE id = ?")
             ->execute([$newStatus, $hotfixId]);
+        $this->syncTicketStatus($hotfixId, $newStatus);
 
         $msg = ($newStatus === 'shipped')
             ? "Verified {$activeWave} ({$verifiedCount} deployment(s)); all waves complete — hotfix shipped."
@@ -459,6 +482,7 @@ class HotfixService
 
         $this->pdo->prepare("UPDATE central_hotfixes SET status = 'rolled_back', updated_at = " . $this->nowExpr() . " WHERE id = ?")
             ->execute([$hotfixId]);
+        $this->syncTicketStatus($hotfixId, 'rolled_back');
 
         $action = $isAutoStop ? 'auto_stopped' : 'rolled_back';
         $this->recordAudit($hotfixId, $userId, $action, $note, $ip);
@@ -1041,6 +1065,177 @@ class HotfixService
             }
         }
         return null;
+    }
+
+    /**
+     * Force-reset a stuck or stalled hotfix stage (admin-only).
+     */
+    public function forceResetStage(int $hotfixId, int $userId, string $userRole, string $targetStatus = '', string $note = '', string $ip = ''): array
+    {
+        if (strtolower($userRole) !== 'admin') {
+            throw new RuntimeException('Only administrators can reset hotfix stages.', 403);
+        }
+        $hf = $this->getHotfix($hotfixId);
+        if (!$hf) {
+            throw new RuntimeException('Hotfix not found.', 404);
+        }
+
+        if ($targetStatus === '') {
+            $targetStatus = trim((string)($hf['patch_diff'] ?? '')) !== '' ? 'needs_review' : 'failed';
+        }
+        if (!in_array($targetStatus, ['needs_review', 'failed', 'rejected'], true)) {
+            $targetStatus = 'failed';
+        }
+        if ($targetStatus === 'needs_review' && trim((string)($hf['patch_diff'] ?? '')) === '') {
+            $targetStatus = 'failed';
+        }
+
+        $reason = trim($note) !== '' ? trim($note) : "Stage force-reset from {$hf['status']} to {$targetStatus}";
+        $this->pdo->prepare("UPDATE central_hotfixes SET status = ?, updated_at = " . $this->nowExpr() . " WHERE id = ?")
+            ->execute([$targetStatus, $hotfixId]);
+        $this->appendActivity($hotfixId, $targetStatus, $reason, 'warn');
+        $this->recordAudit($hotfixId, $userId, 'rolled_back', $reason, $ip);
+
+        return [
+            'hotfix_id' => $hotfixId,
+            'previous'  => $hf['status'],
+            'status'    => $targetStatus,
+        ];
+    }
+
+    public function appendActivity(int $hotfixId, string $step, string $message, string $level = 'info'): void
+    {
+        try {
+            $st = $this->pdo->prepare("SELECT activity_log_json FROM central_hotfixes WHERE id = ? LIMIT 1");
+            $st->execute([$hotfixId]);
+            $raw = $st->fetchColumn();
+            $log = is_string($raw) && $raw !== '' ? json_decode($raw, true) : [];
+            if (!is_array($log)) {
+                $log = [];
+            }
+            $log[] = [
+                'ts'      => gmdate('Y-m-d H:i:s'),
+                'step'    => $step,
+                'level'   => $level,
+                'message' => mb_substr(trim($message), 0, 500),
+            ];
+            if (count($log) > 40) {
+                $log = array_slice($log, -40);
+            }
+            $this->pdo->prepare("UPDATE central_hotfixes SET current_step = ?, activity_log_json = ?, updated_at = " . $this->nowExpr() . " WHERE id = ?")
+                ->execute([$step, json_encode($log, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $hotfixId]);
+        } catch (\Throwable) {
+            // Columns may not exist in older minimal test schemas
+        }
+    }
+
+    /**
+     * Dispatch an open/in_progress Support Ticket into the AI Hotfix pipeline.
+     * Creates or reuses a linked central_error_logs record and links ticket_id.
+     */
+    public function dispatchFromTicket(int $ticketId, ?int $userId = null): array
+    {
+        $st = $this->pdo->prepare("
+            SELECT t.*, d.id AS dep_id, d.product_id, d.current_version, d.client_name
+            FROM central_support_tickets t
+            JOIN central_deployments d ON t.deployment_id = d.id
+            WHERE t.id = ?
+            LIMIT 1
+        ");
+        $st->execute([$ticketId]);
+        $ticket = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$ticket) {
+            throw new RuntimeException("Support ticket #{$ticketId} not found.", 404);
+        }
+
+        try {
+            $existing = $this->pdo->prepare("
+                SELECT id, status FROM central_hotfixes
+                WHERE ticket_id = ? AND status IN ('drafting','needs_review','approved','rolling_out','verifying')
+                ORDER BY id DESC LIMIT 1
+            ");
+            $existing->execute([$ticketId]);
+            $ex = $existing->fetch(PDO::FETCH_ASSOC);
+            if ($ex) {
+                return ['hotfix_id' => (int)$ex['id'], 'status' => $ex['status'], 'reused' => true];
+            }
+        } catch (\Throwable) {}
+
+        $now = $this->nowExpr();
+        $depId = (int)$ticket['dep_id'];
+        $prodId = (int)$ticket['product_id'];
+        $baseVer = ltrim(trim((string)($ticket['current_version'] ?? '1.0.0')), 'vV') ?: '1.0.0';
+        $tRef = (string)($ticket['ticket_reference'] ?: ('TKT-' . $ticketId));
+        $errMsg = "[Support Ticket {$tRef}] " . trim((string)$ticket['subject']);
+        $trace = trim((string)$ticket['message']) . (!empty($ticket['system_snapshot']) ? "\n\nSnapshot:\n" . $ticket['system_snapshot'] : '');
+        $errHash = substr(hash('sha256', "support_ticket:{$ticketId}"), 0, 32);
+
+        $chkErr = $this->pdo->prepare("SELECT id FROM central_error_logs WHERE deployment_id = ? AND error_hash = ? LIMIT 1");
+        $chkErr->execute([$depId, $errHash]);
+        $errorId = (int)($chkErr->fetchColumn() ?: 0);
+
+        if ($errorId <= 0) {
+            $insErr = $this->pdo->prepare("
+                INSERT INTO central_error_logs
+                (deployment_id, error_hash, error_level, error_message, stack_trace, occurrences, first_seen_at, last_seen_at, occurred_at, status, created_at)
+                VALUES (?, ?, 'ERROR', ?, ?, 1, {$now}, {$now}, {$now}, 'open', {$now})
+            ");
+            $insErr->execute([$depId, $errHash, mb_substr($errMsg, 0, 500), $trace]);
+            $errorId = (int)$this->pdo->lastInsertId();
+        }
+
+        try {
+            $insHf = $this->pdo->prepare("
+                INSERT INTO central_hotfixes (error_id, ticket_id, deployment_id, product_id, status, base_version, triggered_by_user_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'drafting', ?, ?, {$now}, {$now})
+            ");
+            $insHf->execute([$errorId, $ticketId, $depId, $prodId, $baseVer, $userId ?: null]);
+        } catch (\Throwable) {
+            $insHf = $this->pdo->prepare("
+                INSERT INTO central_hotfixes (error_id, deployment_id, product_id, status, base_version, triggered_by_user_id, created_at, updated_at)
+                VALUES (?, ?, ?, 'drafting', ?, ?, {$now}, {$now})
+            ");
+            $insHf->execute([$errorId, $depId, $prodId, $baseVer, $userId ?: null]);
+        }
+        $hfId = (int)$this->pdo->lastInsertId();
+
+        $this->pdo->prepare("UPDATE central_support_tickets SET status = 'in_progress', updated_at = {$now} WHERE id = ? AND status = 'open'")
+            ->execute([$ticketId]);
+        $this->appendActivity($hfId, 'init', "Dispatched from Support Ticket {$tRef}: {$ticket['subject']}");
+
+        $mode = $this->dispatchDraftWorker($errorId, $hfId, $userId);
+        $updated = $this->getHotfix($hfId);
+
+        return [
+            'hotfix_id' => $hfId,
+            'error_id'  => $errorId,
+            'ticket_id' => $ticketId,
+            'status'    => $updated['status'] ?? ($mode === 'sync' ? 'needs_review' : 'drafting'),
+            'reused'    => false,
+        ];
+    }
+
+    public function syncTicketStatus(int $hotfixId, string $hotfixStatus): void
+    {
+        try {
+            $st = $this->pdo->prepare("SELECT ticket_id FROM central_hotfixes WHERE id = ? LIMIT 1");
+            $st->execute([$hotfixId]);
+            $ticketId = (int)($st->fetchColumn() ?: 0);
+            if ($ticketId <= 0) {
+                return;
+            }
+            $now = $this->nowExpr();
+            $nextTicketStatus = match ($hotfixStatus) {
+                'shipped'                  => 'resolved',
+                'rolling_out', 'verifying' => 'in_progress',
+                'rejected', 'rolled_back'  => 'open',
+                default                    => null,
+            };
+            if ($nextTicketStatus !== null) {
+                $this->pdo->prepare("UPDATE central_support_tickets SET status = ?, updated_at = {$now} WHERE id = ?")
+                    ->execute([$nextTicketStatus, $ticketId]);
+            }
+        } catch (\Throwable) {}
     }
 
     private function nowExpr(): string

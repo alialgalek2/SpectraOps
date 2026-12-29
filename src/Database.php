@@ -611,6 +611,43 @@ class Database {
                         $pdo->exec((string)file_get_contents($step8Migration));
                     }
                 }
+
+                // Ensure central_hotfixes has live monitoring & ticket linkage columns
+                try {
+                    if ($driver === 'sqlite') {
+                        $hfCols = array_column($pdo->query("PRAGMA table_info(central_hotfixes)")->fetchAll(PDO::FETCH_ASSOC), 'name');
+                        if (!in_array('current_step', $hfCols, true)) {
+                            $pdo->exec("ALTER TABLE central_hotfixes ADD COLUMN current_step TEXT DEFAULT NULL");
+                        }
+                        if (!in_array('activity_log_json', $hfCols, true)) {
+                            $pdo->exec("ALTER TABLE central_hotfixes ADD COLUMN activity_log_json TEXT DEFAULT NULL");
+                        }
+                        if (!in_array('ticket_id', $hfCols, true)) {
+                            $pdo->exec("ALTER TABLE central_hotfixes ADD COLUMN ticket_id INTEGER DEFAULT NULL");
+                        }
+                    } else {
+                        $hfCols = $pdo->query("SHOW COLUMNS FROM central_hotfixes")->fetchAll(PDO::FETCH_COLUMN);
+                        if (!in_array('current_step', $hfCols, true)) {
+                            $pdo->exec("ALTER TABLE central_hotfixes ADD COLUMN current_step VARCHAR(80) DEFAULT NULL");
+                        }
+                        if (!in_array('activity_log_json', $hfCols, true)) {
+                            $pdo->exec("ALTER TABLE central_hotfixes ADD COLUMN activity_log_json MEDIUMTEXT DEFAULT NULL");
+                        }
+                        if (!in_array('ticket_id', $hfCols, true)) {
+                            $pdo->exec("ALTER TABLE central_hotfixes ADD COLUMN ticket_id INT DEFAULT NULL");
+                        }
+                    }
+                } catch (\Throwable) {}
+
+                // One-time migration: unify all AI Workforce agents onto Friday's Auto (Smart Router)
+                try {
+                    $migrated = (int)$pdo->query("SELECT COUNT(*) FROM ai_cron_state WHERE job_key = 'agents_smart_router_v1'")->fetchColumn();
+                    if ($migrated === 0) {
+                        $pdo->exec("UPDATE ai_agents SET model = 'auto' WHERE model IS NULL OR model = '' OR model != 'auto'");
+                        $nowExpr = ($driver === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+                        $pdo->prepare("INSERT INTO ai_cron_state (job_key, last_run_at, last_status, updated_at) VALUES ('agents_smart_router_v1', {$nowExpr}, 'done', {$nowExpr})")->execute();
+                    }
+                } catch (\Throwable) {}
             } catch (\Throwable) {}
 
             // Ensure VendPulse product exists in central_products

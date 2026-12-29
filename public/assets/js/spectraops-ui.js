@@ -801,8 +801,32 @@
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (res) {
               if (res && res.status === 'success' && res.data && res.data.hotfix) {
-                if (res.data.hotfix.status !== hfStatus) {
+                var hf = res.data.hotfix;
+                if (hf.status !== hfStatus) {
                   window.location.reload();
+                  return;
+                }
+                var stepEl = document.getElementById('hf-monitor-step');
+                if (stepEl && hf.current_step) {
+                  stepEl.textContent = hf.current_step;
+                }
+                var listEl = document.getElementById('hf-monitor-list');
+                if (listEl && hf.activity_log_json) {
+                  try {
+                    var logs = JSON.parse(hf.activity_log_json);
+                    if (Array.isArray(logs) && logs.length > 0) {
+                      listEl.innerHTML = logs.slice().reverse().map(function (entry) {
+                        var lvl = entry.level || 'info';
+                        var cls = lvl === 'ok' ? 'ic-ok' : (lvl === 'error' ? 'ic-fail' : 'ic-warn');
+                        var ts = (entry.ts || '').slice(11, 19);
+                        return '<li><span class="' + cls + '">●</span><span><strong>' +
+                          String(entry.step || 'step').replace(/</g, '&lt;') +
+                          '</strong><span class="sub">' +
+                          String(entry.message || '').replace(/</g, '&lt;') +
+                          '</span></span><span class="dim nowrap mono">' + ts + '</span></li>';
+                      }).join('');
+                    }
+                  } catch (_) {}
                 }
               }
             })

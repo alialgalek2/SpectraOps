@@ -3,11 +3,15 @@ declare(strict_types=1);
 
 namespace FleetHub\Hotfix;
 
+use PDO;
 use RuntimeException;
 
+require_once dirname(__DIR__) . '/Services/CloudWorkerService.php';
+
 /**
- * Production AI client reading AI_PROVIDER, AI_API_KEY, and AI_MODEL from environment.
- * Never logs the API key and never exposes it in exceptions or responses.
+ * Production AI client routing through Friday's Smart Router (ai_commander_models:
+ * Groq, OpenAI, Gemini) when $pdo is provided, with env-based fallback.
+ * Never logs API keys and never exposes them in exceptions or responses.
  */
 class ProviderAiClient implements AiClient
 {
@@ -15,9 +19,11 @@ class ProviderAiClient implements AiClient
     private string $apiKey;
     private string $model;
     private string $groqBaseUrl;
+    private ?PDO $pdo;
 
-    public function __construct(?string $provider = null, ?string $apiKey = null, ?string $model = null)
+    public function __construct(?string $provider = null, ?string $apiKey = null, ?string $model = null, ?PDO $pdo = null)
     {
+        $this->pdo = $pdo;
         $this->provider = strtolower(trim((string)($provider ?? (getenv('AI_PROVIDER') ?: 'groq'))));
         $this->apiKey = trim((string)($apiKey ?? (getenv('AI_API_KEY') ?: (getenv('GROQ_API_KEY') ?: (getenv('GEMINI_API_KEY') ?: '')))));
         $defaultModel = match ($this->provider) {
@@ -36,8 +42,15 @@ class ProviderAiClient implements AiClient
 
     public function generatePatch(string $prompt): array
     {
+        if ($this->pdo !== null) {
+            $routed = $this->generateViaSmartRouter($prompt);
+            if ($routed !== null) {
+                return $routed;
+            }
+        }
+
         if ($this->apiKey === '' || $this->apiKey === 'YOUR_API_KEY') {
-            throw new RuntimeException('GROQ_API_KEY (or AI_API_KEY) is not configured in .env.');
+            throw new RuntimeException('No configured AI provider keys (GROQ_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY) in .env.');
         }
 
         if ($this->provider === 'openai') {
@@ -48,6 +61,62 @@ class ProviderAiClient implements AiClient
         }
 
         return $this->callGroq($prompt);
+    }
+
+    private function generateViaSmartRouter(string $prompt): ?array
+    {
+        try {
+            $rows = $this->pdo->query("SELECT model_key, provider, tier, base_url, api_key_enc FROM ai_commander_models WHERE is_enabled = 1 ORDER BY priority DESC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {
+            return null;
+        }
+        if (empty($rows)) {
+            return null;
+        }
+
+        // Prioritize coding/reasoning models first, then balanced/fast
+        $ordered = array_merge(
+            array_values(array_filter($rows, static fn($r) => in_array($r['tier'] ?? '', ['coding', 'reasoning'], true))),
+            array_values(array_filter($rows, static fn($r) => !in_array($r['tier'] ?? '', ['coding', 'reasoning'], true)))
+        );
+
+        $worker = new \FleetHub\Services\CloudWorkerService($this->pdo);
+        $messages = [
+            ['role' => 'system', 'content' => 'You are an expert software engineer. Return a valid JSON object only matching the requested schema.'],
+            ['role' => 'user', 'content' => $prompt],
+        ];
+
+        $lastErr = null;
+        foreach ($ordered as $cand) {
+            $mKey = (string)$cand['model_key'];
+            $mCfg = [
+                'provider' => strtolower(trim((string)($cand['provider'] ?? 'groq'))),
+                'base_url' => (string)($cand['base_url'] ?? ''),
+                'api_key'  => !empty($cand['api_key_enc']) ? $this->decryptSecret((string)$cand['api_key_enc']) : '',
+            ];
+            try {
+                $res = $worker->callLlmChat($mKey, $messages, null, true, $mCfg);
+                $text = (string)($res['data']['choices'][0]['message']['content'] ?? '');
+                $decoded = $this->decodeStrictJson($text);
+                $this->model = (string)($res['model'] ?? $mKey);
+                $this->provider = (string)($res['provider'] ?? $mCfg['provider']);
+                return $decoded;
+            } catch (\Throwable $e) {
+                $lastErr = $e;
+            }
+        }
+
+        throw $lastErr ?? new RuntimeException('All Smart Router models failed to generate a hotfix patch.');
+    }
+
+    private function decryptSecret(string $encoded): string
+    {
+        $raw = base64_decode($encoded, true);
+        if ($raw === false || strlen($raw) <= 16) return '';
+        $secret = trim((string)(getenv('APP_KEY') ?: getenv('SPECTRA_WORKER_KEY') ?: 'spectraops_dev_model_key'));
+        $key = hash('sha256', $secret, true);
+        $plain = openssl_decrypt(substr($raw, 16), 'AES-256-CBC', $key, OPENSSL_RAW_DATA, substr($raw, 0, 16));
+        return is_string($plain) ? $plain : '';
     }
 
     private function callGroq(string $prompt): array
