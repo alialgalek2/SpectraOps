@@ -73,3 +73,22 @@ status: "active"
   - Final `php -l` syntax checks passed across all changed PHP files.
   - Committed and pushed to `origin/main` to trigger `.github/workflows/deploy.yml` FTP deployment to `spectraops.algaletech.com`.
   - **Delivered:** Unified Smart Router (Groq/OpenAI/Gemini failover + `Auto (Smart Router)` UI & one-time agent migration), live AI Hotfix Process Monitor & Activity Log (`#hf-monitor`) with `hotfix_reset` and stale-draft recovery, Support Tickets integrated into AI Hotfix (`dispatchFromTicket` + bidirectional `syncTicketStatus`), and Friday expanded to 66 audited admin/self-healing tools.
+
+
+---
+
+## Unified Resilience Backend Refactor (2026-12-29) — COMPLETE ✅
+
+### New Migrations (Idempotent)
+- `database/migrations/2026_12_unified_resilience.sql` (MySQL/MariaDB for `central_fleet_db`)
+- `database/migrations/2026_12_unified_resilience_sqlite.sql` (SQLite)
+- Tables added: `ai_api_keys`, `ai_provider_settings`, `ai_provider_health`, `ai_router_logs`, `friday_notifications`.
+- Columns added idempotently via `src/Database.php`: `central_hotfixes` (`started_at`, `heartbeat_at`, `attempts`), `ai_tasks` (`heartbeat_at`, `attempts`).
+
+### New Backend Services & Entrypoints
+- `src/Services/ApiKeyVaultService.php` — AES-256-CBC encrypted multi-key vault (`gemini`, `groq`, `cerebras`, `openai`), masked previews, priority ordering, `testKey()`, audit logging.
+- `src/Services/SmartRouterService.php` — Centralized LLM router with `CLOSED`/`OPEN`/`HALF_OPEN` circuit breaker, `429` RPM vs RPD cooldowns, `401/402/403` rotation + warning alerts, `5s` connect / `30s` request / `55s` deadline caps, `ai_router_logs`.
+- `src/Services/WatchdogService.php` & `bin/watchdog.php` — Idempotent stuck-job recovery (`central_hotfixes` + `ai_tasks`), retry cap (`max_attempts = 3`), critical escalation notifications.
+- `src/Services/ExecutivePulseService.php` — Cross-pillar snapshot (`pillar_1_core`, `pillar_2_hotfix`, `pillar_3_workforce`, `router_health`) injected into Friday's system prompt.
+- `src/Services/FridayNotificationService.php` — Deduplicated dual notification engine (`browser,android`).
+- `tests/test_unified_resilience.php` — CLI smoke test (8 passed, 0 failed).

@@ -65,48 +65,25 @@ class ProviderAiClient implements AiClient
 
     private function generateViaSmartRouter(string $prompt): ?array
     {
-        try {
-            $rows = $this->pdo->query("SELECT model_key, provider, tier, base_url, api_key_enc FROM ai_commander_models WHERE is_enabled = 1 ORDER BY priority DESC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
-        } catch (\Throwable) {
-            return null;
-        }
-        if (empty($rows)) {
-            return null;
-        }
-
-        // Prioritize coding/reasoning models first, then balanced/fast
-        $ordered = array_merge(
-            array_values(array_filter($rows, static fn($r) => in_array($r['tier'] ?? '', ['coding', 'reasoning'], true))),
-            array_values(array_filter($rows, static fn($r) => !in_array($r['tier'] ?? '', ['coding', 'reasoning'], true)))
-        );
-
-        $worker = new \FleetHub\Services\CloudWorkerService($this->pdo);
+        require_once dirname(__DIR__) . '/Services/SmartRouterService.php';
+        $router = new \FleetHub\Services\SmartRouterService($this->pdo);
         $messages = [
             ['role' => 'system', 'content' => 'You are an expert software engineer. Return a valid JSON object only matching the requested schema.'],
             ['role' => 'user', 'content' => $prompt],
         ];
-
-        $lastErr = null;
-        foreach ($ordered as $cand) {
-            $mKey = (string)$cand['model_key'];
-            $mCfg = [
-                'provider' => strtolower(trim((string)($cand['provider'] ?? 'groq'))),
-                'base_url' => (string)($cand['base_url'] ?? ''),
-                'api_key'  => !empty($cand['api_key_enc']) ? $this->decryptSecret((string)$cand['api_key_enc']) : '',
-            ];
-            try {
-                $res = $worker->callLlmChat($mKey, $messages, null, true, $mCfg);
-                $text = (string)($res['data']['choices'][0]['message']['content'] ?? '');
-                $decoded = $this->decodeStrictJson($text);
-                $this->model = (string)($res['model'] ?? $mKey);
-                $this->provider = (string)($res['provider'] ?? $mCfg['provider']);
-                return $decoded;
-            } catch (\Throwable $e) {
-                $lastErr = $e;
+        try {
+            $res = $router->route($messages, null, true, 'primary', 'hotfix_drafter');
+            $text = (string)($res['data']['choices'][0]['message']['content'] ?? '');
+            $decoded = $this->decodeStrictJson($text);
+            $this->model = (string)($res['model'] ?? $this->model);
+            $this->provider = (string)($res['provider'] ?? $this->provider);
+            return $decoded;
+        } catch (\Throwable $e) {
+            if ($this->apiKey !== '' && $this->apiKey !== 'YOUR_API_KEY') {
+                return null;
             }
+            throw $e;
         }
-
-        throw $lastErr ?? new RuntimeException('All Smart Router models failed to generate a hotfix patch.');
     }
 
     private function decryptSecret(string $encoded): string

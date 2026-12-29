@@ -639,6 +639,33 @@ class Database {
                     }
                 } catch (\Throwable) {}
 
+                // Unified Resilience: Vault, Circuit Breaker, Router Logs, Dual Notifications & Watchdog columns
+                try {
+                    $resMig = dirname(__DIR__) . '/database/migrations/' . ($driver === 'sqlite' ? '2026_12_unified_resilience_sqlite.sql' : '2026_12_unified_resilience.sql');
+                    if (is_file($resMig)) {
+                        $pdo->exec((string)file_get_contents($resMig));
+                    }
+                    if ($driver === 'sqlite') {
+                        $hfCols = array_column($pdo->query("PRAGMA table_info(central_hotfixes)")->fetchAll(PDO::FETCH_ASSOC), 'name');
+                        if (!in_array('started_at', $hfCols, true)) $pdo->exec("ALTER TABLE central_hotfixes ADD COLUMN started_at DATETIME DEFAULT NULL");
+                        if (!in_array('heartbeat_at', $hfCols, true)) $pdo->exec("ALTER TABLE central_hotfixes ADD COLUMN heartbeat_at DATETIME DEFAULT NULL");
+                        if (!in_array('attempts', $hfCols, true)) $pdo->exec("ALTER TABLE central_hotfixes ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
+
+                        $tCols = array_column($pdo->query("PRAGMA table_info(ai_tasks)")->fetchAll(PDO::FETCH_ASSOC), 'name');
+                        if (!in_array('heartbeat_at', $tCols, true)) $pdo->exec("ALTER TABLE ai_tasks ADD COLUMN heartbeat_at DATETIME DEFAULT NULL");
+                        if (!in_array('attempts', $tCols, true)) $pdo->exec("ALTER TABLE ai_tasks ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
+                    } else {
+                        $hfCols = $pdo->query("SHOW COLUMNS FROM central_hotfixes")->fetchAll(PDO::FETCH_COLUMN);
+                        if (!in_array('started_at', $hfCols, true)) $pdo->exec("ALTER TABLE central_hotfixes ADD COLUMN started_at DATETIME DEFAULT NULL");
+                        if (!in_array('heartbeat_at', $hfCols, true)) $pdo->exec("ALTER TABLE central_hotfixes ADD COLUMN heartbeat_at DATETIME DEFAULT NULL");
+                        if (!in_array('attempts', $hfCols, true)) $pdo->exec("ALTER TABLE central_hotfixes ADD COLUMN attempts INT NOT NULL DEFAULT 0");
+
+                        $tCols = $pdo->query("SHOW COLUMNS FROM ai_tasks")->fetchAll(PDO::FETCH_COLUMN);
+                        if (!in_array('heartbeat_at', $tCols, true)) $pdo->exec("ALTER TABLE ai_tasks ADD COLUMN heartbeat_at DATETIME DEFAULT NULL");
+                        if (!in_array('attempts', $tCols, true)) $pdo->exec("ALTER TABLE ai_tasks ADD COLUMN attempts INT NOT NULL DEFAULT 0");
+                    }
+                } catch (\Throwable) {}
+
                 // One-time migration: unify all AI Workforce agents onto Friday's Auto (Smart Router)
                 try {
                     $migrated = (int)$pdo->query("SELECT COUNT(*) FROM ai_cron_state WHERE job_key = 'agents_smart_router_v1'")->fetchColumn();

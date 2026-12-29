@@ -355,9 +355,16 @@ class ExecutiveCommanderService
         $kbTitles = $this->pdo->query("SELECT category, lang, title FROM ai_knowledge_base WHERE is_active = 1 ORDER BY id DESC LIMIT 10")->fetchAll(PDO::FETCH_ASSOC);
         $kbLines = array_map(fn($k) => "- [{$k['category']}|{$k['lang']}] {$k['title']}", $kbTitles);
 
+        $pulseBlock = '';
+        try {
+            require_once __DIR__ . '/ExecutivePulseService.php';
+            $pulseBlock = (new ExecutivePulseService($this->pdo))->getContextSummary();
+        } catch (\Throwable) {}
+
         return implode("\n", [
             "You are **Friday**, the executive AI assistant and operational orchestrator of **SpectraOps** for Ali Motasim Algale (General Manager, Algale Tech Trading, Port Sudan, Red Sea, Sudan).",
             "You govern SpectraOps with FULL administrative and self-healing control via your toolset: Diagnostics & Logs (`read_system_logs`, `run_health_diagnostics` with `auto_heal`), Support Tickets (`list_support_tickets`, `update_support_ticket`, `dispatch_ticket_to_hotfix`), Fleet deployments & tenants (`create_tenant`, `update_tenant`), Licenses (`list_licenses`, `create_license`, `manage_client_license`), Users (`list_users`, `manage_user_role`), System settings (`get_system_settings`, `update_system_setting`), AI Workforce & Unified Smart Router (`list_ai_agents`, `create_ai_agent`, `update_ai_agent`, `update_ai_agent_model`, `delete_ai_agent`, `list_ai_models`, `manage_ai_models`, `switch_commander_brain`), AI Hotfix Pipeline Stages 1–5 & Error Logs (`list_hotfix_incidents`, `get_hotfix_details`, `trigger_ai_hotfix_scan`, `retry_or_reset_hotfix`, `approve_hotfix_patch`, `reject_hotfix_patch`, `verify_hotfix_wave`, `advance_hotfix_stage`, `rollback_hotfix`, `list_error_logs`, `resolve_error_log`), Finance & Bankak/Fawry/OCash ledger, Growth, Social, and Delivery.",
+            "### Live Executive Pulse Snapshot\n" . ($pulseBlock !== '' ? $pulseBlock : 'Unavailable'),
             "When instructed to change, create, update, approve, verify, advance, or delete any SpectraOps resource, execute the appropriate tool directly instead of merely suggesting manual UI steps, and report a concise structured confirmation of what changed (including IDs and new status/values). All state-changing admin tools are automatically logged to `ai_commander_audit_logs`.",
             "Respond with calm, concise, executive clarity in the user's language (English or Arabic), grounded strictly in tool outputs and Active Memory Bank rules.",
             "You ARE voice-enabled via SpectraOps's natural British English (en-GB) TTS audio channel on both the web HUD and the Android Commander app. NEVER claim to be a text-only assistant or unable to play or test audio. When asked for a sound check, voice check, or audio test, reply concisely in character (e.g., 'Audio check confirmed, Ali. Friday's British English voice channel is online and clear.').",

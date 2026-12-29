@@ -403,7 +403,14 @@ try {
 
     if ($route === 'commander/tts' && $method === 'POST') {
         $text = CloudVoiceService::toSpokenText((string)($input['text'] ?? ''));
-        echo json_encode(['status' => 'success', 'data' => ['ok' => false, 'fallback' => 'browser_en_gb', 'spoken_text' => $text]], JSON_UNESCAPED_UNICODE);
+        $cancel = !empty($input['cancel']);
+        echo json_encode(['status' => 'success', 'data' => [
+            'ok'          => false,
+            'cancelled'   => $cancel,
+            'timeout_ms'  => 8000,
+            'fallback'    => 'browser_en_gb',
+            'spoken_text' => $cancel ? '' : $text,
+        ]], JSON_UNESCAPED_UNICODE);
         exit;
     }
 
@@ -647,6 +654,108 @@ try {
         header('Content-Length: ' . (string)filesize((string)$rec['abs_path']));
         readfile((string)$rec['abs_path']);
         exit;
+    }
+
+    // ---- Step 1: Encrypted Multi-Key API Vault Endpoints ----
+    if (str_starts_with($route, 'vault/')) {
+        require_once dirname(__DIR__, 3) . '/src/Services/ApiKeyVaultService.php';
+        $vault = new \FleetHub\Services\ApiKeyVaultService($pdo);
+        if ($route === 'vault/list' && $method === 'GET') {
+            echo json_encode(['status' => 'success', 'data' => $vault->listVault()], JSON_UNESCAPED_SLASHES);
+            exit;
+        }
+        if ($route === 'vault/keys/add' && $method === 'POST') {
+            $res = $vault->addKey((string)($input['provider'] ?? ''), (string)($input['api_key'] ?? ''), (string)($input['label'] ?? ''), isset($input['base_url']) ? (string)$input['base_url'] : null, (int)($input['priority'] ?? 10), $userId);
+            echo json_encode(['status' => 'success', 'data' => $res]);
+            exit;
+        }
+        if ($route === 'vault/keys/replace' && $method === 'POST') {
+            $res = $vault->replaceKey((int)($input['id'] ?? $input['key_id'] ?? 0), (string)($input['api_key'] ?? ''), isset($input['label']) ? (string)$input['label'] : null, $userId);
+            echo json_encode(['status' => 'success', 'data' => $res]);
+            exit;
+        }
+        if ($route === 'vault/keys/delete' && $method === 'POST') {
+            $res = $vault->deleteKey((int)($input['id'] ?? $input['key_id'] ?? 0), $userId);
+            echo json_encode(['status' => 'success', 'data' => $res]);
+            exit;
+        }
+        if ($route === 'vault/keys/toggle' && $method === 'POST') {
+            $en = array_key_exists('is_enabled', $input) ? filter_var($input['is_enabled'], FILTER_VALIDATE_BOOLEAN) : null;
+            $res = $vault->toggleKey((int)($input['id'] ?? $input['key_id'] ?? 0), $en, $userId);
+            echo json_encode(['status' => 'success', 'data' => $res]);
+            exit;
+        }
+        if ($route === 'vault/keys/test' && $method === 'POST') {
+            $res = $vault->testKey((int)($input['id'] ?? $input['key_id'] ?? 0));
+            echo json_encode(['status' => 'success', 'data' => $res]);
+            exit;
+        }
+        if ($route === 'vault/providers/toggle' && $method === 'POST') {
+            $res = $vault->toggleProvider((string)($input['provider'] ?? ''), filter_var($input['is_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN), $userId);
+            echo json_encode(['status' => 'success', 'data' => $res]);
+            exit;
+        }
+        if ($route === 'vault/providers/order' && $method === 'POST') {
+            $order = is_array($input['order'] ?? null) ? $input['order'] : [];
+            $res = $vault->saveProviderOrder($order, $userId);
+            echo json_encode(['status' => 'success', 'data' => $res]);
+            exit;
+        }
+    }
+
+    // ---- Step 2: Smart Router Health & Logs ----
+    if (($route === 'router/health' || $route === 'router/logs') && $method === 'GET') {
+        require_once dirname(__DIR__, 3) . '/src/Services/SmartRouterService.php';
+        $sr = new \FleetHub\Services\SmartRouterService($pdo);
+        $data = ($route === 'router/health') ? $sr->getHealthSummary() : $sr->getRecentLogs((int)($_GET['limit'] ?? 50));
+        echo json_encode(['status' => 'success', 'data' => $data], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    // ---- Step 3: Stuck-Job Watchdog Trigger ----
+    if ($route === 'watchdog/run' && $method === 'POST') {
+        require_once dirname(__DIR__, 3) . '/src/Services/WatchdogService.php';
+        $wd = new \FleetHub\Services\WatchdogService($pdo);
+        $res = $wd->run('api', max(30, (int)($input['stale_seconds'] ?? 180)), max(1, (int)($input['max_attempts'] ?? 3)));
+        echo json_encode(['status' => 'success', 'data' => $res], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    // ---- Step 4: Executive Pulse Snapshot ----
+    if ($route === 'executive/pulse' && $method === 'GET') {
+        require_once dirname(__DIR__, 3) . '/src/Services/ExecutivePulseService.php';
+        $ep = new \FleetHub\Services\ExecutivePulseService($pdo);
+        echo json_encode(['status' => 'success', 'data' => $ep->getSnapshot()], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    // ---- Step 6: Dual Notification Engine (Browser + Android Commander) ----
+    if (str_starts_with($route, 'notifications')) {
+        require_once dirname(__DIR__, 3) . '/src/Services/FridayNotificationService.php';
+        $ns = new \FleetHub\Services\FridayNotificationService($pdo);
+        if ($route === 'notifications' && $method === 'GET') {
+            $status = (string)($_GET['status'] ?? 'active');
+            $limit = (int)($_GET['limit'] ?? 30);
+            $afterId = (int)($_GET['after_id'] ?? 0);
+            echo json_encode(['status' => 'success', 'data' => $ns->listNotifications($status, $limit, $afterId)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        if ($route === 'notifications/ack' && $method === 'POST') {
+            echo json_encode(['status' => 'success', 'data' => $ns->updateStatus((int)($input['id'] ?? 0), 'acknowledged')]);
+            exit;
+        }
+        if ($route === 'notifications/read' && $method === 'POST') {
+            echo json_encode(['status' => 'success', 'data' => $ns->updateStatus((int)($input['id'] ?? 0), 'read')]);
+            exit;
+        }
+        if ($route === 'notifications/dismiss' && $method === 'POST') {
+            echo json_encode(['status' => 'success', 'data' => $ns->updateStatus((int)($input['id'] ?? 0), 'dismissed')]);
+            exit;
+        }
+        if ($route === 'notifications/test' && $method === 'POST') {
+            echo json_encode(['status' => 'success', 'data' => $ns->createTestNotification((string)($input['severity'] ?? 'info'))]);
+            exit;
+        }
     }
 
     http_response_code(404);
