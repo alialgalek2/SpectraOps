@@ -777,9 +777,8 @@
     var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     ttsAbort = ctrl;
     var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 8000) : null;
-    fetch('api/ai/router.php?route=commander/tts', {
+    SO.fetchWithCsrf('api/ai/router.php?route=commander/tts', {
       method: 'POST',
-      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: text }),
       signal: ctrl ? ctrl.signal : undefined

@@ -445,6 +445,13 @@ class ApiKeyVaultService
         if ($provider === 'openai' && (str_starts_with($val, 'AQ.') || str_starts_with($val, 'AIza') || str_starts_with($val, 'gsk_') || str_starts_with($val, 'csk-'))) {
             return '';
         }
+        // Guard against browser-autofilled passwords in GROQ_API_KEY / CEREBRAS_API_KEY
+        if ($provider === 'groq' && !str_starts_with($val, 'gsk_')) {
+            return '';
+        }
+        if ($provider === 'cerebras' && !str_starts_with($val, 'csk-')) {
+            return '';
+        }
         return $val;
     }
 
