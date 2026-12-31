@@ -674,6 +674,63 @@ class Database {
                         $nowExpr = ($driver === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
                         $pdo->prepare("INSERT INTO ai_cron_state (job_key, last_run_at, last_status, updated_at) VALUES ('agents_smart_router_v1', {$nowExpr}, 'done', {$nowExpr})")->execute();
                     }
+
+                    // One-time migration v2: purge retired 404 model IDs from ai_commander_models & ai_agents and seed active Gemini/Cerebras models
+                    $migModels404 = (int)$pdo->query("SELECT COUNT(*) FROM ai_cron_state WHERE job_key = 'models_fix_404_v1'")->fetchColumn();
+                    if ($migModels404 === 0) {
+                        $nowExpr = ($driver === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+                        $pdo->exec("DELETE FROM ai_commander_models WHERE model_key IN ('gemini-3.8-pro','gemini-3.8-ultra','gemini-2.5-flash','gemini-2.5-pro','llama3.1-8b','llama-3.3-70b','llama-3.3-70b-versatile') OR LOWER(model_key) LIKE '%openrouter%'");
+                        $pdo->exec("UPDATE ai_commander_models SET model_key = 'gemini-3.1-flash-lite', display_name = 'Gemini · 3.1 Flash Lite' WHERE model_key = 'gemini-3.8-flash'");
+                        $pdo->exec("UPDATE ai_agents SET model = 'auto' WHERE model IN ('gemini-3.8-pro','gemini-3.8-ultra','gemini-3.8-flash','gemini-2.5-flash','gemini-2.5-pro','llama3.1-8b','llama-3.3-70b','llama-3.3-70b-versatile') OR LOWER(model) LIKE '%openrouter%'");
+                        $activeModels = [
+                            ['gemini-3.1-flash-lite', 'Gemini · 3.1 Flash Lite', 'gemini', 'fast', 98, 'Fast low-latency Gemini flash lite'],
+                            ['gemini-3.5-flash-lite', 'Gemini · 3.5 Flash Lite', 'gemini', 'balanced', 99, 'Balanced Gemini 3.5 reasoning & tool orchestration'],
+                            ['qwen-3.8-27b', 'Cerebras · Qwen 3.8 27B', 'cerebras', 'fast', 94, 'Ultra-fast Cerebras bilingual inference'],
+                            ['gpt-oss-120b', 'Cerebras · GPT-OSS 120B', 'cerebras', 'reasoning', 97, 'High-speed Cerebras 120B reasoning'],
+                        ];
+                        foreach ($activeModels as $am) {
+                            $chk = $pdo->prepare("SELECT COUNT(*) FROM ai_commander_models WHERE model_key = ?");
+                            $chk->execute([$am[0]]);
+                            if ((int)$chk->fetchColumn() === 0) {
+                                $ins = $pdo->prepare("INSERT INTO ai_commander_models (model_key, display_name, provider, tier, is_enabled, is_builtin, priority, notes, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1, ?, ?, {$nowExpr}, {$nowExpr})");
+                                $ins->execute($am);
+                            }
+                        }
+                        $pdo->prepare("INSERT INTO ai_cron_state (job_key, last_run_at, last_status, updated_at) VALUES ('models_fix_404_v1', {$nowExpr}, 'done', {$nowExpr})")->execute();
+                    }
+
+                    // Purge any legacy "OpenRouter" wording in seeded ai_commander_policies descriptions
+                    $migPolNoOr = (int)$pdo->query("SELECT COUNT(*) FROM ai_cron_state WHERE job_key = 'policies_no_openrouter_v1'")->fetchColumn();
+                    if ($migPolNoOr === 0) {
+                        $nowExpr = ($driver === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+                        $pdo->exec("UPDATE ai_commander_policies SET description = REPLACE(description, 'OpenRouter', 'Gemini, Cerebras & OpenAI') WHERE description LIKE '%OpenRouter%' OR description LIKE '%openrouter%'");
+                        $pdo->prepare("INSERT INTO ai_cron_state (job_key, last_run_at, last_status, updated_at) VALUES ('policies_no_openrouter_v1', {$nowExpr}, 'done', {$nowExpr})")->execute();
+                    }
+
+                    // One-time seed: import any configured .env provider keys into ai_api_keys Vault if that provider has 0 vault rows
+                    $migVaultEnv = (int)$pdo->query("SELECT COUNT(*) FROM ai_cron_state WHERE job_key = 'vault_seed_env_keys_v1'")->fetchColumn();
+                    if ($migVaultEnv === 0) {
+                        require_once __DIR__ . '/Services/ApiKeyVaultService.php';
+                        $vaultSvc = new \FleetHub\Services\ApiKeyVaultService($pdo);
+                        $nowExpr = ($driver === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+                        $envSeed = [
+                            'gemini'   => ['GEMINI_API_KEY', 'Primary Gemini Key', 10],
+                            'groq'     => ['GROQ_API_KEY', 'Primary Groq Key', 20],
+                            'cerebras' => ['CEREBRAS_API_KEY', 'Primary Cerebras Key', 10],
+                            'openai'   => ['OPENAI_API_KEY', 'Primary OpenAI Key', 40],
+                        ];
+                        foreach ($envSeed as $prov => [$envName, $lbl, $prio]) {
+                            $rawKey = trim((string)(getenv($envName) ?: ($_ENV[$envName] ?? '')));
+                            if ($rawKey === '' || str_starts_with(strtolower($rawKey), 'your-') || $rawKey === 'YOUR_API_KEY') continue;
+                            if ($prov === 'openai' && (str_starts_with($rawKey, 'AQ.') || str_starts_with($rawKey, 'AIza') || str_starts_with($rawKey, 'gsk_') || str_starts_with($rawKey, 'csk-'))) continue;
+                            $cntSt = $pdo->prepare("SELECT COUNT(*) FROM ai_api_keys WHERE provider = ?");
+                            $cntSt->execute([$prov]);
+                            if ((int)$cntSt->fetchColumn() === 0) {
+                                $vaultSvc->addKey($prov, $rawKey, $lbl, null, $prio, 0);
+                            }
+                        }
+                        $pdo->prepare("INSERT INTO ai_cron_state (job_key, last_run_at, last_status, updated_at) VALUES ('vault_seed_env_keys_v1', {$nowExpr}, 'done', {$nowExpr})")->execute();
+                    }
                 } catch (\Throwable) {}
             } catch (\Throwable) {}
 

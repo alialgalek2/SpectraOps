@@ -75,7 +75,34 @@ $mockTransport = function (array $messages, array $tools, string $model, bool $j
 $router = new SmartRouterService($pdo, $mockTransport);
 $res = $router->route([['role' => 'user', 'content' => 'hi']], null, false, 'fast', 'smoke_test');
 assertUR($res['provider'] === 'groq' && $res['failover'] === true, 'Smart Router fails over from Gemini 429 to Groq');
-assertUR($router->getCircuitState('gemini', (int)$added['id'], 'gemini-3.8-flash') === 'OPEN', 'Circuit breaker opened for Gemini key after 429');
+$expectedGemFast = ApiKeyVaultService::DEFAULT_MODELS['gemini']['fast'];
+assertUR($router->getCircuitState('gemini', (int)$added['id'], $expectedGemFast) === 'OPEN', 'Circuit breaker opened for Gemini key after 429');
+assertUR(!in_array(ApiKeyVaultService::DEFAULT_MODELS['cerebras']['fast'], ['llama3.1-8b', 'llama-3.3-70b'], true), 'Cerebras default models avoid retired 404 model IDs');
+assertUR(!in_array(ApiKeyVaultService::DEFAULT_MODELS['gemini']['primary'], ['gemini-3.8-pro', 'gemini-3.8-ultra', 'gemini-2.5-pro'], true), 'Gemini default models avoid retired/missing 404 model IDs');
+
+// 2b. Remap retired 404 preferredModel IDs cleanly
+$usedModels = [];
+$captureTransport = function (array $messages, array $tools, string $model, bool $json, string $provider, int $keyId) use (&$usedModels): array {
+    $usedModels[] = "{$provider}:{$model}";
+    return ['choices' => [['message' => ['role' => 'assistant', 'content' => '{"reply_subject":"OK","draft_body":"Done","risk_level":"low","requires_human_signoff":false,"summary":"ok"}']]]];
+};
+$vault->addKey('cerebras', 'csk-TestCerebrasKey9999', 'Primary Cerebras');
+$router2 = new SmartRouterService($pdo, $captureTransport);
+$remapRes = $router2->route([['role' => 'user', 'content' => 'ping']], null, false, 'primary', 'remap_test', 'llama-3.3-70b');
+assertUR($remapRes['model'] !== 'llama-3.3-70b' && $remapRes['model'] !== 'gemini-3.8-pro', 'Smart Router remaps retired 404 model IDs automatically');
+
+// 2c. Multi-secret decryption fallback (key encrypted with fallback secret still decrypts when APP_KEY is set)
+$fallbackKeyHash = hash('sha256', 'spectraops_vault_fallback_key', true);
+$iv = random_bytes(16);
+$legacyEnc = base64_encode($iv . openssl_encrypt('csk-LegacyEncryptedKey1234', 'AES-256-CBC', $fallbackKeyHash, OPENSSL_RAW_DATA, $iv));
+putenv('APP_KEY=new_app_secret_key_for_test_12345');
+assertUR($vault->decrypt($legacyEnc) === 'csk-LegacyEncryptedKey1234', 'Vault decrypts keys across legacy/fallback and active APP_KEY secrets');
+putenv('APP_KEY');
+
+// 2d. Root & public .htaccess 404 guards
+$rootHt = (string)@file_get_contents(dirname(__DIR__) . '/.htaccess');
+$pubHt = (string)@file_get_contents(dirname(__DIR__) . '/public/.htaccess');
+assertUR(str_contains($rootHt, 'public/dashboard.php') && str_contains($pubHt, 'RewriteCond %{REQUEST_FILENAME} !-f'), '.htaccess rules prevent /dashboard.php and api/ai/router.php rewrite 404s');
 
 // Verify HTTP 401 emits warning notification
 $router->recordFailure('openai', 99, 'gpt-4o-mini', 401, 'Invalid API key', 120, 'sk-t...1234');

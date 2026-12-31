@@ -11,6 +11,8 @@ use RuntimeException;
 require_once __DIR__ . '/AiWorkforceService.php';
 require_once __DIR__ . '/ExecutiveCommanderService.php';
 require_once __DIR__ . '/SocialMediaService.php';
+require_once __DIR__ . '/SmartRouterService.php';
+require_once __DIR__ . '/ApiKeyVaultService.php';
 
 /**
  * Native 24/7 Cloud PHP Worker & Cron Engine:
@@ -49,23 +51,35 @@ class CloudWorkerService
         $customUrl = trim((string)($modelConfig['base_url'] ?? ''));
         $customKey = trim((string)($modelConfig['api_key'] ?? ''));
         if ($providerHint === '') {
-            $providerHint = 'groq';
+            $providerHint = $this->inferProviderFromModel($model);
         }
 
-        if ($providerHint === 'openai' || $providerHint === 'gemini' || $providerHint === 'custom_openai_compatible') {
+        if ($customKey === '' && in_array($providerHint, ApiKeyVaultService::PROVIDERS, true)) {
+            $usable = (new ApiKeyVaultService($this->pdo))->getUsableKeysForProvider($providerHint);
+            if (!empty($usable)) {
+                $customKey = (string)$usable[0]['key'];
+                if ($customUrl === '' && !empty($usable[0]['base_url'])) {
+                    $customUrl = (string)$usable[0]['base_url'];
+                }
+            }
+        }
+
+        if (in_array($providerHint, ['openai', 'gemini', 'cerebras', 'custom_openai_compatible'], true)) {
             $defaultBase = match ($providerHint) {
-                'gemini' => 'https://generativelanguage.googleapis.com/v1beta/openai',
-                'openai' => 'https://api.openai.com/v1',
-                default  => '',
+                'gemini'   => 'https://generativelanguage.googleapis.com/v1beta/openai',
+                'cerebras' => 'https://api.cerebras.ai/v1',
+                'openai'   => 'https://api.openai.com/v1',
+                default    => '',
             };
             $base = rtrim($customUrl !== '' ? $customUrl : $defaultBase, '/');
             if ($base === '') {
                 throw new RuntimeException("Base URL is required for custom_openai_compatible model '{$model}'.", 400);
             }
             $envKey = match ($providerHint) {
-                'gemini' => $this->env('GEMINI_API_KEY'),
-                'openai' => $this->env('OPENAI_API_KEY'),
-                default  => $this->env('GROQ_API_KEY'),
+                'gemini'   => $this->env('GEMINI_API_KEY'),
+                'cerebras' => $this->env('CEREBRAS_API_KEY'),
+                'openai'   => $this->env('OPENAI_API_KEY'),
+                default    => $this->env('GROQ_API_KEY'),
             };
             $key = $customKey !== '' ? $customKey : $envKey;
             $endpoint = str_ends_with($base, '/chat/completions') ? $base : "{$base}/chat/completions";
@@ -527,6 +541,12 @@ class CloudWorkerService
      */
     private function callTaskLlmWithFailover(string $primaryModel, array $messages): array
     {
+        if ($this->llmTransport === null) {
+            $pref = (trim($primaryModel) !== '' && strtolower(trim($primaryModel)) !== 'auto') ? trim($primaryModel) : null;
+            $router = new SmartRouterService($this->pdo);
+            return $router->route($messages, null, true, 'primary', 'workforce_worker', $pref);
+        }
+
         $candidates = $this->buildTaskModelCandidates($primaryModel);
         $lastErr = null;
         $rateLimited = false;
@@ -653,10 +673,13 @@ class CloudWorkerService
     private function inferProviderFromModel(string $model): string
     {
         $m = strtolower(trim($model));
-        if (str_starts_with($m, 'gemini-')) {
+        if (str_starts_with($m, 'gemini-') || str_starts_with($m, 'gemma-')) {
             return 'gemini';
         }
-        if (str_starts_with($m, 'gpt-') || str_starts_with($m, 'o1') || str_starts_with($m, 'o3') || str_starts_with($m, 'o4')) {
+        if (in_array($m, ['gpt-oss-120b', 'qwen-3.8-27b', 'inkling-2-small'], true)) {
+            return 'cerebras';
+        }
+        if (str_starts_with($m, 'gpt-4') || str_starts_with($m, 'o1') || str_starts_with($m, 'o3') || str_starts_with($m, 'o4')) {
             return 'openai';
         }
         if (str_starts_with($m, 'claude-')) {

@@ -7,7 +7,20 @@ Options -MultiViews
     RewriteCond %{HTTP:Authorization} ^(.*)
     RewriteRule .* - [e=HTTP_AUTHORIZATION:%1]
 
-    # Route /api/* and /portal/* cleanly into public/ when docroot is project root
+    # Route /api/*, /portal/*, /assets/*, /ai/*, and /dashboard.php cleanly into public/ when docroot is project root
+    RewriteRule ^dashboard\.php$ public/dashboard.php [L,QSA]
+    RewriteRule ^product_view\.php$ public/product_view.php [L,QSA]
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteRule ^assets/(.*)$ public/assets/$1 [L,QSA]
+    RewriteRule ^ai/briefing/?$ public/dashboard.php?page=ai_briefing [L,QSA]
+    RewriteRule ^ai/commander/?$ public/dashboard.php?page=ai_commander [L,QSA]
+    RewriteRule ^ai/mobile/?$ public/dashboard.php?page=ai_mobile [L,QSA]
+    RewriteRule ^ai/approvals/?$ public/dashboard.php?page=ai_approvals [L,QSA]
+    RewriteRule ^ai/agents/?$ public/dashboard.php?page=ai_agents [L,QSA]
+    RewriteRule ^ai/knowledge/?$ public/dashboard.php?page=ai_knowledge [L,QSA]
+    RewriteRule ^ai/finance/?$ public/dashboard.php?page=ai_finance [L,QSA]
+    RewriteRule ^ai/growth/?$ public/dashboard.php?page=ai_growth [L,QSA]
+    RewriteRule ^ai/delivery/?$ public/dashboard.php?page=ai_delivery [L,QSA]
     RewriteRule ^api/v1/handshake/?$ public/api/v1/handshake.php [L,QSA]
     RewriteRule ^api/v1/heartbeat/?$ public/api/v1/heartbeat.php [L,QSA]
     RewriteRule ^api/v1/orders/provision/?$ public/api/v1/orders/provision.php [L,QSA]

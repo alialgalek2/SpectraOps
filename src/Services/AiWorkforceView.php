@@ -1087,10 +1087,13 @@ class AiWorkforceView
             }
         } else {
             $brainOptions += [
-                'openai/gpt-oss-120b'    => 'Groq · GPT-OSS 120B',
-                'qwen/qwen3.8-27b'       => 'Groq · Qwen 3.8 27B',
-                'openai/gpt-oss-20b'     => 'Groq · GPT-OSS 20B',
-                'gemini-3.8-flash'       => 'Gemini 3.8 Flash',
+                'gemini-3.1-flash-lite' => 'Gemini · 3.1 Flash Lite',
+                'gemini-3.5-flash-lite' => 'Gemini · 3.5 Flash Lite',
+                'openai/gpt-oss-120b'   => 'Groq · GPT-OSS 120B',
+                'qwen/qwen3.8-27b'      => 'Groq · Qwen 3.8 27B',
+                'openai/gpt-oss-20b'    => 'Groq · GPT-OSS 20B',
+                'gpt-oss-120b'          => 'Cerebras · GPT-OSS 120B',
+                'qwen-3.8-27b'          => 'Cerebras · Qwen 3.8 27B',
             ];
         }
         $routingBadge = $activeBrain === 'auto'
@@ -1167,11 +1170,12 @@ class AiWorkforceView
                     <summary class="btn btn-sm" aria-label="Voice and model options">&#8943;</summary>
                     <div class="hud-more-menu">
                       <?php if ($isAdmin): ?>
-                        <button type="button" class="btn btn-sm" data-open="#dlg-cmd-models">Manage Models</button>
+                        <button type="button" class="btn btn-sm btn-primary" data-open-vault-page>API Key Vault &amp; Router</button>
+                        <button type="button" class="btn btn-sm" data-open="#dlg-cmd-models">Manage Model Pool</button>
                         <form method="post" action="dashboard.php?page=<?= so_e($formPage) ?>">
                           <input type="hidden" name="action" value="ai_cmd_run_worker">
                           <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
-                          <button type="submit" class="btn btn-sm btn-primary">Run Cloud Tick Now</button>
+                          <button type="submit" class="btn btn-sm">Run Cloud Tick Now</button>
                         </form>
                       <?php endif; ?>
                       <button type="button" class="btn btn-sm" id="cmd-cloud-voice-toggle" data-cmd-cloud-voice aria-pressed="false">Cloud Voice: Off</button>
@@ -1180,6 +1184,7 @@ class AiWorkforceView
                         <option value="">en-GB Auto (British)</option>
                       </select>
                       <button type="button" class="btn btn-sm" data-cmd-voice-test>Test Voice</button>
+                      <button type="button" class="btn btn-sm" data-cmd-stop-audio>Stop / Reset Audio</button>
                       <a href="dashboard.php?page=ai_mobile" class="btn btn-sm">Mobile &amp; QR Pair</a>
                     </div>
                   </details>
@@ -1435,7 +1440,7 @@ class AiWorkforceView
                         </div>
                         <div class="btn-row">
                           <span class="pill <?= $cfPill ?>"><?= so_e(ucfirst($cfSt)) ?></span>
-                          <a href="api/ai/commander/files/download?id=<?= (int)$cf['id'] ?>" class="btn btn-sm">Download</a>
+                          <a href="api/ai/router.php?route=commander/files/download&amp;id=<?= (int)$cf['id'] ?>" class="btn btn-sm">Download</a>
                         </div>
                       </li>
                     <?php endforeach; ?>
@@ -1494,8 +1499,56 @@ class AiWorkforceView
                   <?php endif; ?>
                 </ul>
               </section>
+            </aside>
 
-              <section class="panel" data-friday-pane="tools">
+            <!-- Full-Page Friday Tools Workspace: API Key Vault & Smart Router + Bridges + Autonomy Matrix -->
+            <div class="stack" data-friday-pane="tools" id="friday-tools-page" style="width:100%;" hidden>
+              <div class="toolbar" style="padding:0 0 12px; border-bottom:1px solid var(--line);">
+                <div class="seg" role="group" aria-label="Friday Tools Views">
+                  <button type="button" class="seg-item" data-tools-sub="vault" aria-current="true">API Key Vault &amp; Smart Router</button>
+                  <button type="button" class="seg-item" data-tools-sub="apps">Connected Apps &amp; Channels <span class="num"><?= count($connections) ?></span></button>
+                  <button type="button" class="seg-item" data-tools-sub="autonomy">Tool Autonomy Matrix <span class="num"><?= count($policies) ?></span></button>
+                </div>
+                <span class="toolbar-spacer"></span>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-sm" data-vault-refresh>Refresh Vault</button>
+                  <?php if ($isAdmin): ?>
+                    <button type="button" class="btn btn-sm" data-watchdog-run>Run Watchdog Now</button>
+                    <button type="button" class="btn btn-sm" data-open="#dlg-cmd-models">Model Pool (<?= count($regModels) ?>)</button>
+                  <?php endif; ?>
+                  <button type="button" class="btn btn-sm btn-ghost" data-notif-perm>Browser Alerts</button>
+                  <?php if ($isAdmin): ?>
+                    <button type="button" class="btn btn-sm btn-ghost" data-notif-test>Test Alert</button>
+                  <?php endif; ?>
+                  <button type="button" class="btn btn-sm btn-ghost" data-cmd-stop-audio>Stop Audio</button>
+                </div>
+              </div>
+
+              <div data-tools-subpane="vault" class="stack" style="gap:16px;">
+                <section class="panel">
+                  <div class="panel-head">
+                    <div>
+                      <h2>Live Executive Pulse &amp; Smart Router Status</h2>
+                      <small class="mono" data-pulse-summary>Loading cross-pillar executive pulse…</small>
+                    </div>
+                    <span class="pill pill-info mono" id="so-vault-msg">Vault Ready</span>
+                  </div>
+                </section>
+
+                <?php if ($isAdmin): ?>
+                  <div id="so-vault-root" class="stack" style="gap:16px;">
+                    <section class="panel">
+                      <div class="panel-body dim mono">Loading encrypted API Key Vault, Circuit Breaker health, and Smart Router logs…</div>
+                    </section>
+                  </div>
+                <?php else: ?>
+                  <section class="panel">
+                    <div class="panel-body dim">Administrator access is required to view and manage encrypted API keys.</div>
+                  </section>
+                <?php endif; ?>
+              </div>
+
+              <section class="panel" data-tools-subpane="apps" hidden>
                 <div class="panel-head"><h2>Connected Apps &amp; Channels</h2><small><?= count($connections) ?> bridges</small></div>
                 <ul class="list">
                   <?php foreach ($connections as $conn):
@@ -1521,7 +1574,7 @@ class AiWorkforceView
                 </ul>
               </section>
 
-              <section class="panel" data-friday-pane="tools">
+              <section class="panel" data-tools-subpane="autonomy" hidden>
                 <div class="panel-head"><h2>Tool Autonomy Matrix</h2><small><?= count($policies) ?> tools</small></div>
                 <ul class="list">
                   <?php foreach ($policies as $pol):
@@ -1546,7 +1599,7 @@ class AiWorkforceView
                   <?php endforeach; ?>
                 </ul>
               </section>
-            </aside>
+            </div>
           </div>
           <?php if (!$embed): ?>
         </div>
@@ -1560,16 +1613,9 @@ class AiWorkforceView
                   <button type="button" class="btn btn-icon btn-sm" data-close aria-label="Close"><?= so_icon('x') ?></button>
                 </div>
                 <div class="dialog-body stack" style="gap:14px;">
-                  <div class="btn-row" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
-                    <span class="dim mono" data-pulse-summary>Loading executive pulse…</span>
-                    <div class="btn-row">
-                      <button type="button" class="btn btn-sm" data-watchdog-run>Run Watchdog Now</button>
-                      <button type="button" class="btn btn-sm btn-ghost" data-notif-perm>Browser Alerts</button>
-                      <button type="button" class="btn btn-sm btn-ghost" data-cmd-stop-audio>Stop Audio</button>
-                    </div>
-                  </div>
-                  <div id="so-vault-root" class="stack" style="gap:10px;">
-                    <div class="dim mono">Loading encrypted API Key Vault &amp; Router health…</div>
+                  <div class="alert alert-info" style="justify-content:space-between; align-items:center;">
+                    <span>Encrypted API Key Vault, Provider Priority, Circuit Breaker Health, and Router Logs now run as a full page inside <strong>Friday &rarr; Tools</strong>.</span>
+                    <button type="button" class="btn btn-sm btn-primary" data-open-vault-page>Open Full-Page Vault</button>
                   </div>
                   <div class="table-wrap">
                     <table class="table">
@@ -1631,16 +1677,17 @@ class AiWorkforceView
                     <input type="hidden" name="csrf_token" value="<?= so_e($csrfToken) ?>">
                     <strong style="font-size:13px;">Add / Update Custom Model</strong>
                     <div class="grid-2" style="gap:10px;">
-                      <div class="field"><label for="cmd-m-key">Model ID / Key</label><input class="input mono" id="cmd-m-key" name="model_key" type="text" placeholder="e.g. llama-3.3-70b-versatile or gpt-4o-mini" required></div>
-                      <div class="field"><label for="cmd-m-name">Display Name</label><input class="input" id="cmd-m-name" name="display_name" type="text" placeholder="e.g. Groq · Llama 3.3 70B" required></div>
+                      <div class="field"><label for="cmd-m-key">Model ID / Key</label><input class="input mono" id="cmd-m-key" name="model_key" type="text" placeholder="e.g. gemini-3.5-flash or gpt-oss-120b" required></div>
+                      <div class="field"><label for="cmd-m-name">Display Name</label><input class="input" id="cmd-m-name" name="display_name" type="text" placeholder="e.g. Gemini · 3.5 Flash" required></div>
                     </div>
                     <div class="grid-3" style="gap:10px;">
                       <div class="field">
                         <label for="cmd-m-prov">Provider</label>
                         <select class="select" id="cmd-m-prov" name="provider">
-                          <option value="groq">Groq</option>
-                          <option value="openai">OpenAI</option>
                           <option value="gemini">Google Gemini</option>
+                          <option value="groq">Groq</option>
+                          <option value="cerebras">Cerebras</option>
+                          <option value="openai">OpenAI</option>
                           <option value="anthropic">Anthropic</option>
                           <option value="custom_openai_compatible">Custom OpenAI-Compatible</option>
                         </select>

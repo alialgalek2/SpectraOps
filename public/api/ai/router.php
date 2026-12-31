@@ -26,6 +26,27 @@ use FleetHub\Services\CommanderFileService;
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $route = trim((string)($_GET['route'] ?? ''), '/');
+if ($route === 'router.php' || str_starts_with($route, 'router.php/')) {
+    $route = trim(substr($route, strlen('router.php')), '/');
+}
+if ($route === '' && !empty($_SERVER['QUERY_STRING'])) {
+    // Handle duplicate ?route=router.php&route=actual/route from legacy mod_rewrite rules
+    if (preg_match_all('/(?:^|&)route=([^&]+)/', (string)$_SERVER['QUERY_STRING'], $rm) && !empty($rm[1])) {
+        foreach (array_reverse($rm[1]) as $candRoute) {
+            $dec = trim(rawurldecode((string)$candRoute), '/');
+            if ($dec !== '' && $dec !== 'router.php') {
+                $route = $dec;
+                break;
+            }
+        }
+    }
+}
+if ($route === '' && !empty($_SERVER['REQUEST_URI'])) {
+    $reqPath = (string)parse_url((string)$_SERVER['REQUEST_URI'], PHP_URL_PATH);
+    if (preg_match('#/api/ai/(?!router\.php$)(.+)$#', $reqPath, $pm)) {
+        $route = trim($pm[1], '/');
+    }
+}
 $raw = file_get_contents('php://input');
 $json = (is_string($raw) && $raw !== '') ? json_decode($raw, true) : null;
 $input = is_array($json) ? array_merge($_POST, $json) : $_POST;

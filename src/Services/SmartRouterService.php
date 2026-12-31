@@ -34,6 +34,16 @@ class SmartRouterService
         $this->transport = $transport;
     }
 
+    public const RETIRED_404_MODELS = [
+        'llama3.1-8b',
+        'llama-3.3-70b',
+        'llama-3.3-70b-versatile',
+        'gemini-3.8-pro',
+        'gemini-3.8-ultra',
+        'gemini-2.5-flash',
+        'gemini-2.5-pro',
+    ];
+
     /**
      * Route a chat completion across healthy keys & providers with circuit-breaker failover.
      */
@@ -46,16 +56,11 @@ class SmartRouterService
         ?string $preferredModel = null
     ): array {
         $tier = ($tier === 'fast') ? 'fast' : 'primary';
-        $maxTokens = ($tier === 'fast') ? 1024 : 2048;
+        $maxTokens = ($tier === 'fast') ? 1536 : 4096;
         $deadline = microtime(true) + self::DEADLINE_BUDGET;
 
-        // Gracefully map any legacy OpenRouter preference to auto
-        if ($preferredModel !== null && str_contains(strtolower($preferredModel), 'openrouter')) {
-            $preferredModel = null;
-        }
-        if ($preferredModel !== null && strtolower(trim($preferredModel)) === 'auto') {
-            $preferredModel = null;
-        }
+        // Gracefully map any legacy OpenRouter or retired 404 model preference to auto
+        $preferredModel = self::normalizePreferredModel($preferredModel);
 
         $candidates = $this->buildCandidates($tier, $preferredModel);
         if (empty($candidates)) {
@@ -65,7 +70,7 @@ class SmartRouterService
                 'Friday & AI Router Exhausted',
                 'No enabled LLM provider keys are available in the Vault or .env.',
                 'router',
-                '?page=ai_connections'
+                '?page=ai_commander&tab=tools'
             );
             throw new RuntimeException('No healthy AI provider keys configured.', 503);
         }
@@ -142,7 +147,7 @@ class SmartRouterService
             'All AI Providers In Cooldown / Failed',
             "Smart Router exhausted all candidates for {$caller}. Last error: " . ($lastErr ? $lastErr->getMessage() : 'deadline exceeded'),
             'router',
-            '?page=ai_connections'
+            '?page=ai_commander&tab=tools'
         );
 
         throw $lastErr ?? new RuntimeException('All AI providers failed or are in cooldown.', 503);
@@ -223,8 +228,11 @@ class SmartRouterService
                     "Invalid / Exhausted API Key ({$provider})",
                     "Key {$preview} returned HTTP {$httpCode}. Rotated out automatically.",
                     'router',
-                    '?page=ai_connections'
+                    '?page=ai_commander&tab=tools'
                 );
+            } elseif ($httpCode === 404) {
+                $state = 'OPEN';
+                $cooldownSec = 3600; // 1h cooldown on missing/retired model ID
             } elseif ($httpCode === 429) {
                 $state = 'OPEN';
                 $isDaily = str_contains($lower, 'per day') || str_contains($lower, 'daily') || str_contains($lower, 'rpd') || str_contains($lower, 'tpd') || str_contains($lower, 'quota');
@@ -264,21 +272,37 @@ class SmartRouterService
         $this->pdo->prepare($sql)->execute([$provider, $keyId, $model, $state, $fails, $cooldownUntil, $code, $error, $latencyMs]);
     }
 
+    public static function normalizePreferredModel(?string $preferredModel): ?string
+    {
+        if ($preferredModel === null) {
+            return null;
+        }
+        $clean = trim($preferredModel);
+        $lower = strtolower($clean);
+        if ($clean === '' || $lower === 'auto' || str_contains($lower, 'openrouter') || in_array($lower, self::RETIRED_404_MODELS, true)) {
+            return null;
+        }
+        return $clean;
+    }
+
     private function buildCandidates(string $tier, ?string $preferredModel): array
     {
         $providers = $this->vault->getOrderedEnabledProviders();
-        $candidates = [];
+        $preferredList = [];
+        $fallbackList = [];
+
         foreach ($providers as $provider) {
             $keys = $this->vault->getUsableKeysForProvider($provider);
             if (empty($keys)) {
                 continue;
             }
-            $model = ($preferredModel !== null && $this->modelMatchesProvider($preferredModel, $provider))
+            $matchesPref = ($preferredModel !== null && $this->modelMatchesProvider($preferredModel, $provider));
+            $model = $matchesPref
                 ? $preferredModel
                 : (ApiKeyVaultService::DEFAULT_MODELS[$provider][$tier] ?? ApiKeyVaultService::DEFAULT_MODELS[$provider]['primary']);
 
             foreach ($keys as $k) {
-                $candidates[] = [
+                $entry = [
                     'provider' => $provider,
                     'key_id'   => (int)$k['id'],
                     'api_key'  => (string)$k['key'],
@@ -286,19 +310,24 @@ class SmartRouterService
                     'base_url' => (string)$k['base_url'],
                     'model'    => $model,
                 ];
+                if ($matchesPref) {
+                    $preferredList[] = $entry;
+                } else {
+                    $fallbackList[] = $entry;
+                }
             }
         }
-        return $candidates;
+        return array_merge($preferredList, $fallbackList);
     }
 
     private function modelMatchesProvider(string $model, string $provider): bool
     {
         $m = strtolower($model);
         return match ($provider) {
-            'gemini'   => str_starts_with($m, 'gemini-'),
-            'openai'   => str_starts_with($m, 'gpt-') || str_starts_with($m, 'o1') || str_starts_with($m, 'o3'),
-            'cerebras' => str_contains($m, 'llama'),
-            'groq'     => !str_starts_with($m, 'gemini-') && !str_starts_with($m, 'gpt-4'),
+            'gemini'   => str_starts_with($m, 'gemini-') || str_starts_with($m, 'gemma-'),
+            'openai'   => str_starts_with($m, 'gpt-4') || str_starts_with($m, 'o1') || str_starts_with($m, 'o3') || str_starts_with($m, 'o4'),
+            'cerebras' => in_array($m, ['gpt-oss-120b', 'qwen-3.8-27b', 'inkling-2-small'], true),
+            'groq'     => str_starts_with($m, 'openai/gpt-oss-') || str_starts_with($m, 'qwen/') || str_starts_with($m, 'allam-'),
             default    => false,
         };
     }
@@ -325,11 +354,11 @@ class SmartRouterService
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CONNECTTIMEOUT => self::CONNECT_TIMEOUT,
             CURLOPT_TIMEOUT        => self::REQUEST_TIMEOUT,
-            CURLOPT_HTTPHEADER     => ['Content-Type: application/json', 'Authorization: Bearer ' . $apiKey],
+            CURLOPT_HTTPHEADER     => ['Content-Type: application/json', 'Authorization: Bearer ' . $apiKey, 'User-Agent: SpectraOps/1.0'],
             CURLOPT_POSTFIELDS     => json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         ];
         if (!ini_get('curl.cainfo')) {
-            foreach (['C:\\xampp\\apache\\bin\\curl-ca-bundle.crt', 'C:\\xampp\\php\\extras\\ssl\\cacert.pem', '/etc/ssl/certs/ca-certificates.crt'] as $ca) {
+            foreach (['C:\\xampp\\apache\\bin\\curl-ca-bundle.crt', 'C:\\xampp\\php\\extras\\ssl\\cacert.pem', 'C:\\xampp\\php\\cacert.pem', '/etc/ssl/certs/ca-certificates.crt'] as $ca) {
                 if (is_file($ca)) {
                     $opts[CURLOPT_CAINFO] = $ca;
                     break;
@@ -347,7 +376,7 @@ class SmartRouterService
             if ($detail === '' && is_string($raw) && $raw !== '') {
                 $dec = json_decode($raw, true);
                 if (is_array($dec)) {
-                    $detail = trim((string)($dec['error']['message'] ?? $dec['message'] ?? ''));
+                    $detail = trim((string)($dec['error']['message'] ?? $dec[0]['error']['message'] ?? $dec['message'] ?? ''));
                 }
             }
             throw new RuntimeException($detail !== '' ? $detail : "HTTP {$code}", $code > 0 ? $code : 0);

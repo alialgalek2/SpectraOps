@@ -10,6 +10,7 @@ require_once __DIR__ . '/CommanderToolRegistry.php';
 require_once __DIR__ . '/CloudWorkerService.php';
 require_once __DIR__ . '/MobileCommanderController.php';
 require_once __DIR__ . '/CloudVoiceService.php';
+require_once __DIR__ . '/SmartRouterService.php';
 
 /**
  * Executive Commander Reasoning Engine:
@@ -444,7 +445,7 @@ class ExecutiveCommanderService
             throw new RuntimeException('model_key and display_name are required.', 400);
         }
         $provider = strtolower(trim((string)($input['provider'] ?? 'groq')));
-        if (!in_array($provider, ['groq', 'openai', 'anthropic', 'gemini', 'custom_openai_compatible'], true)) {
+        if (!in_array($provider, ['groq', 'cerebras', 'openai', 'anthropic', 'gemini', 'custom_openai_compatible'], true)) {
             $provider = 'custom_openai_compatible';
         }
         $tier = strtolower(trim((string)($input['tier'] ?? 'balanced')));
@@ -612,6 +613,27 @@ class ExecutiveCommanderService
     private function callLlm(array $messages, array $tools, string $userMessage = ''): array
     {
         $requested = $this->getActiveBrain();
+
+        // Production path: route directly through Unified Smart Router + API Key Vault (gemini -> groq -> cerebras -> openai)
+        if ($this->llmTransport === null) {
+            $cls = $this->classifyTaskTier($userMessage);
+            $routerTier = ($cls['tier'] === 'fast') ? 'fast' : 'primary';
+            $prefModel = ($requested !== '' && strtolower($requested) !== 'auto') ? $requested : null;
+            $router = new SmartRouterService($this->pdo);
+            $res = $router->route($messages, $tools, false, $routerTier, 'executive_commander', $prefModel);
+            $mode = ($prefModel !== null && SmartRouterService::normalizePreferredModel($prefModel) !== null) ? 'manual' : 'auto';
+            return [
+                'data'           => $res['data'],
+                'provider'       => $res['provider'],
+                'model'          => $res['model'],
+                'routing_mode'   => $mode,
+                'display_name'   => ucfirst((string)$res['provider']) . ' · ' . (string)$res['model'],
+                'routing_reason' => $cls['reason'] . (!empty($res['failover']) ? ' (failover)' : ''),
+                'fallback_used'  => !empty($res['failover']),
+            ];
+        }
+
+        // Custom transport injection path (preserved for deterministic unit tests)
         $plan = $this->selectCandidateModels($requested, $userMessage);
         $candidates = $plan['candidates'];
         if (empty($candidates)) {
@@ -626,31 +648,22 @@ class ExecutiveCommanderService
         }
 
         $lastErr = null;
-        $worker = $this->llmTransport === null ? new CloudWorkerService($this->pdo) : null;
-
         foreach ($candidates as $idx => $cand) {
             $mKey = (string)$cand['model_key'];
             $mCfg = [
                 'provider' => (string)($cand['provider'] ?? 'groq'),
-                'base_url' => (string)($cand['base_url'] ?? ''),
-                'api_key'  => !empty($cand['api_key_enc']) ? $this->decryptSecret((string)$cand['api_key_enc']) : '',
             ];
             try {
-                if ($this->llmTransport !== null) {
-                    $resp = ($this->llmTransport)($messages, $tools, $mKey, false);
-                    $res = [
-                        'data'     => $resp,
-                        'provider' => $mCfg['provider'],
-                        'model'    => (string)($resp['model'] ?? $mKey),
-                    ];
-                } else {
-                    $res = $worker->callLlmChat($mKey, $messages, $tools, false, $mCfg);
-                }
-                $res['routing_mode'] = $plan['routing_mode'];
-                $res['display_name'] = (string)($cand['display_name'] ?? $res['model']);
-                $res['routing_reason'] = $plan['routing_reason'] . ($idx > 0 ? ' (failover)' : '');
-                $res['fallback_used'] = $idx > 0;
-                return $res;
+                $resp = ($this->llmTransport)($messages, $tools, $mKey, false);
+                return [
+                    'data'           => $resp,
+                    'provider'       => $mCfg['provider'],
+                    'model'          => (string)($resp['model'] ?? $mKey),
+                    'routing_mode'   => $plan['routing_mode'],
+                    'display_name'   => (string)($cand['display_name'] ?? ($resp['model'] ?? $mKey)),
+                    'routing_reason' => $plan['routing_reason'] . ($idx > 0 ? ' (failover)' : ''),
+                    'fallback_used'  => $idx > 0,
+                ];
             } catch (\Throwable $e) {
                 $lastErr = $e;
             }

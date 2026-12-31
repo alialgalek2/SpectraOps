@@ -137,10 +137,10 @@ class CommanderToolRegistry
                 ],
                 'required' => ['target', 'subject', 'body'],
             ]),
-            $this->fn('switch_commander_brain', 'Switch Executive Commander active LLM model between Groq (openai/gpt-oss-120b, qwen/qwen3.8-27b, openai/gpt-oss-20b), OpenAI (gpt-4o-mini, gpt-4o), and Google Gemini (gemini-3.8-flash).', [
+            $this->fn('switch_commander_brain', 'Switch Executive Commander active LLM model between Auto (Smart Router), Gemini (gemini-3.1-flash-lite, gemini-3.5-flash), Groq (openai/gpt-oss-120b, qwen/qwen3.8-27b, openai/gpt-oss-20b), Cerebras (gpt-oss-120b, qwen-3.8-27b), and OpenAI (gpt-4o-mini, gpt-4o).', [
                 'type' => 'object',
                 'properties' => [
-                    'model' => ['type' => 'string', 'description' => 'Target model identifier'],
+                    'model' => ['type' => 'string', 'description' => 'Target model identifier or auto'],
                 ],
                 'required' => ['model'],
             ]),
@@ -430,13 +430,13 @@ class CommanderToolRegistry
                     'enabled_only' => ['type' => 'boolean'],
                 ],
             ]),
-            $this->fn('manage_ai_models', 'Add, enable/disable, or delete a model entry in ai_commander_models (Groq/OpenAI/Gemini only, audited).', [
+            $this->fn('manage_ai_models', 'Add, enable/disable, or delete a model entry in ai_commander_models (Groq/Cerebras/OpenAI/Gemini only, audited).', [
                 'type' => 'object',
                 'properties' => [
                     'action'       => ['type' => 'string', 'enum' => ['add', 'enable', 'disable', 'delete']],
                     'model_key'    => ['type' => 'string'],
                     'display_name' => ['type' => 'string'],
-                    'provider'     => ['type' => 'string', 'enum' => ['groq', 'openai', 'gemini']],
+                    'provider'     => ['type' => 'string', 'enum' => ['groq', 'cerebras', 'openai', 'gemini']],
                     'tier'         => ['type' => 'string', 'enum' => ['fast', 'balanced', 'reasoning', 'coding']],
                     'priority'     => ['type' => 'integer'],
                 ],
@@ -1835,8 +1835,8 @@ class CommanderToolRegistry
         }
         if ($action === 'add') {
             $provider = strtolower(trim((string)($args['provider'] ?? 'groq')));
-            if (!in_array($provider, ['groq', 'openai', 'gemini'], true)) {
-                return ['ok' => false, 'error' => 'provider must be groq, openai, or gemini.'];
+            if (!in_array($provider, ['groq', 'cerebras', 'openai', 'gemini'], true)) {
+                return ['ok' => false, 'error' => 'provider must be groq, cerebras, openai, or gemini.'];
             }
             $tier = strtolower(trim((string)($args['tier'] ?? 'balanced')));
             if (!in_array($tier, ['fast', 'balanced', 'reasoning', 'coding'], true)) {

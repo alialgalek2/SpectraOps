@@ -98,3 +98,44 @@ status: "active"
 - `src/Services/AiWorkforceView.php`: Added `#so-vault-root`, `[data-pulse-summary]`, `[data-watchdog-run]`, `[data-notif-perm]`, and `[data-cmd-stop-audio]` inside `#dlg-cmd-models` using native classes (zero CSS/layout edits).
 - `public/assets/js/spectraops-ui.js`: Wired `vault/list`, `vault/keys/add|toggle|delete|test`, `vault/providers/toggle`, `router/health`, `executive/pulse`, `watchdog/run`, `notifications` polling (30s + Browser `Notification` API + in-app toast Ack/Dismiss), and decoupled `SO.speakBritish` (`commander/tts` 8s AbortController + `speechSynthesis` `en-GB` fallback + `SO.stopAudio`).
 - Verified: `node --check public/assets/js/spectraops-ui.js` (exit 0), `php -l src/Services/AiWorkforceView.php` (no errors).
+
+---
+
+## HTTP 404 Resolution, Full Vault Integration & Full-Page Friday Tools Vault (2026-12-31) — COMPLETE ✅
+
+### 1. Exact Root Causes of HTTP `404` Errors Fixed
+- **Subdomain Root & API Rewrite 404s (`.htaccess`, `public/.htaccess`, `public/api/ai/router.php`):**
+  - Root `.htaccess` lacked rewrite rules for `^dashboard\.php$`, `^product_view\.php$`, `^assets/(.*)$`, and `^ai/(.*)$`, causing `https://spectraops.algaletech.com/dashboard.php` to return Apache **HTTP 404**.
+  - `public/.htaccess` lacked `RewriteCond %{REQUEST_FILENAME} !-f` before `RewriteRule ^api/ai/(.*)$ api/ai/router.php?route=$1 [L,QSA]` and `^api/mobile/(.*)$`, re-matching direct `api/ai/router.php?route=...` requests; hardened both `.htaccess` files and normalized `$route` inside `public/api/ai/router.php`.
+- **Upstream LLM Provider `404` Model IDs (`ApiKeyVaultService.php`, `SmartRouterService.php`, `Database.php`):**
+  - **Cerebras `HTTP 404` (`model_not_found`):** `ApiKeyVaultService::DEFAULT_MODELS['cerebras']` referenced retired models `llama3.1-8b` and `llama-3.3-70b`. Updated to live verified Cerebras models (`fast => qwen-3.8-27b`, `primary => gpt-oss-120b`) and updated `SmartRouterService::modelMatchesProvider()`.
+  - **Gemini `HTTP 404` (`model not found`):** `DEFAULT_MODELS['gemini']['primary']` and `ai_commander_models` referenced `gemini-3.8-pro`, `gemini-3.8-ultra`, `gemini-2.5-flash`, and `gemini-2.5-pro`, which return **HTTP 404** on Google's `v1beta/openai/chat/completions` endpoint (and `gemini-3.5-flash` timed out at 30s with 66 tools). Updated to verified low-latency `fast => gemini-3.1-flash-lite` and `primary => gemini-3.5-flash-lite` (~1.7s HTTP 200 with all 66 tools), added `SmartRouterService::RETIRED_404_MODELS` auto-remapping, and added idempotent DB migrations `models_fix_404_v1` + `policies_no_openrouter_v1` in `src/Database.php`.
+
+### 2. Unified Vault + Smart Router Wiring Across All Systems
+- **`src/Services/ApiKeyVaultService.php`:** Multi-secret AES-256-CBC decryption fallback (`APP_KEY` / `SPECTRA_VAULT_KEY` / `SPECTRA_WORKER_KEY` / legacy fallback secret), duplicate `.env` key deduplication, cross-provider `.env` paste guard on `OPENAI_API_KEY`, and hardened `testKey()` (`User-Agent: SpectraOps/1.0`, CA bundle fallback, JSON error extraction, circuit reset on 200 OK).
+- **`src/Services/ExecutiveCommanderService.php`:** Wired `callLlm()` directly through `SmartRouterService::route()` so Friday uses uploaded `ai_api_keys` Vault keys across `gemini -> groq -> cerebras -> openai`.
+- **`src/Services/CloudWorkerService.php`:** Wired `callTaskLlmWithFailover()` and `callLlmChat()` through `SmartRouterService` + `ApiKeyVaultService` with first-class `cerebras` support.
+- **`src/Hotfix/ProviderAiClient.php`, `services/GeminiHotfixAgent.php`, `public/dashboard.php`, `src/Services/CloudVoiceService.php`:** Connected all AI Hotfix diagnosis/drafting and Groq Whisper STT lookups to `ApiKeyVaultService` / `SmartRouterService`.
+- **Helper & Migration Scripts Fixed:** `debug_tables.php`, `migrate_vault.php`, `scratch/check_error.php`, `test_deletion_bug.php`, and `init_db.php` (zero syntax errors, driver-aware SQLite/MySQL queries, zero hardcoded plaintext keys).
+
+### 3. Full-Page API Key Vault Inside Friday → Tools (`AiWorkforceView.php` & `spectraops-ui.js`)
+- Relocated `#so-vault-root` out of the cramped `#dlg-cmd-models` modal into a full-width workspace (`#friday-tools-page`, `[data-friday-pane="tools"]`) inside Friday's **Tools** tab with `.seg` sub-navigation (`API Key Vault & Smart Router`, `Connected Apps & Channels`, `Tool Autonomy Matrix`) and `?tab=tools` deep-link support.
+- Wired provider priority reordering (`POST vault/providers/order`), provider enable/disable (`POST vault/providers/toggle`), add/replace/toggle/delete/test key (`POST vault/keys/add|replace|toggle|delete|test`), live Circuit Breaker Health (`GET router/health`), recent Smart Router logs (`GET router/logs`), Executive Pulse (`GET executive/pulse`), Watchdog (`POST watchdog/run`), dual notifications (`GET notifications`, `POST notifications/ack|dismiss|test`), and decoupled AJAX Friday chat (`POST commander/chat`) + async `en-GB` voice (`commander/tts` + Stop/Reset Audio).
+
+### 4. CLI & Google Chrome Verification Results
+- **CLI Verification:**
+  - `php -l` across all 18 touched PHP files: **0 syntax errors**.
+  - `node --check public/assets/js/spectraops-ui.js`: **exit 0**.
+  - `php tests/test_unified_resilience.php`: **13 Passed, 0 Failed**.
+  - Live Vault `testKey()` pings: Gemini `#1` (`AQ.A...6Okg`) **200 OK (1452 ms)**, Groq `#3` (`gsk_...Zzz7`) **200 OK (700 ms)**, Cerebras `#2` (`csk-...9kfn`) **200 OK (584 ms)**.
+  - Active OpenRouter runtime references: **0**.
+- **Google Chrome Live Check (`http://localhost:8080/SPECTRAOPS/public/dashboard.php`):**
+  - **19/19 HTTP 200**, **0 HTTP 404s**, **0 failed 4xx/5xx requests**, **0 Console JS errors**.
+  - **Friday → Tools → API Key Vault & Smart Router** rendered full-page (`887px × 2102px`) with masked keys, priority controls, Circuit Breaker matrix, and Router logs; live **Test Key** returned `200 OK · 1653 ms (qwen-3.8-27b)`.
+  - **Friday → Chat** returned immediate `HTTP 200` reply via `gemini/gemini-3.1-flash-lite`.
+  - *(Note: Remote `https://spectraops.algaletech.com` is still serving the prior deployed commit until changes are committed and pushed to `origin/main`.)*
+
+### 5. Production Release & Deployment (2026-12-31)
+- Added one-time idempotent `.env` → `ai_api_keys` Vault seed (`vault_seed_env_keys_v1` in `src/Database.php`) so production `GROQ_API_KEY` automatically appears encrypted & masked alongside `gemini` and `cerebras` in `Friday → Tools → API Key Vault`.
+- Hardened `.gitignore` to exclude all local CLI scratch/debug scripts, HTML dumps, and `.env` / SQLite files from production FTP sync.
+- Committed verified source, `.htaccess`, migration, test, and `PROJECT_STATE.md` files to `origin/main` to trigger `.github/workflows/deploy.yml`.

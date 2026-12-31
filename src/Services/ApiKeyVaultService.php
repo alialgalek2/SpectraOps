@@ -22,9 +22,9 @@ class ApiKeyVaultService
     ];
 
     public const DEFAULT_MODELS = [
-        'gemini'   => ['fast' => 'gemini-3.8-flash', 'primary' => 'gemini-3.8-pro'],
+        'gemini'   => ['fast' => 'gemini-3.1-flash-lite', 'primary' => 'gemini-3.5-flash-lite'],
         'groq'     => ['fast' => 'openai/gpt-oss-20b', 'primary' => 'openai/gpt-oss-120b'],
-        'cerebras' => ['fast' => 'llama3.1-8b', 'primary' => 'llama-3.3-70b'],
+        'cerebras' => ['fast' => 'qwen-3.8-27b', 'primary' => 'gpt-oss-120b'],
         'openai'   => ['fast' => 'gpt-4o-mini', 'primary' => 'gpt-4o'],
     ];
 
@@ -252,18 +252,31 @@ class ApiKeyVaultService
 
         $t0 = microtime(true);
         $ch = curl_init("{$base}/chat/completions");
-        curl_setopt_array($ch, [
+        $opts = [
             CURLOPT_POST           => true,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT        => 12,
-            CURLOPT_HTTPHEADER     => ['Content-Type: application/json', 'Authorization: Bearer ' . $plain],
+            CURLOPT_TIMEOUT        => 15,
+            CURLOPT_HTTPHEADER     => [
+                'Content-Type: application/json',
+                'Authorization: Bearer ' . $plain,
+                'User-Agent: SpectraOps/1.0',
+            ],
             CURLOPT_POSTFIELDS     => json_encode([
                 'model'      => $model,
                 'messages'   => [['role' => 'user', 'content' => 'ping']],
-                'max_tokens' => 4,
+                'max_tokens' => 48,
             ]),
-        ]);
+        ];
+        if (!ini_get('curl.cainfo')) {
+            foreach (['C:\\xampp\\apache\\bin\\curl-ca-bundle.crt', 'C:\\xampp\\php\\extras\\ssl\\cacert.pem', 'C:\\xampp\\php\\cacert.pem', '/etc/ssl/certs/ca-certificates.crt'] as $ca) {
+                if (is_file($ca)) {
+                    $opts[CURLOPT_CAINFO] = $ca;
+                    break;
+                }
+            }
+        }
+        curl_setopt_array($ch, $opts);
         $raw = curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $err = curl_error($ch);
@@ -271,14 +284,30 @@ class ApiKeyVaultService
         $latencyMs = (int)round((microtime(true) - $t0) * 1000);
 
         $ok = $raw !== false && $code >= 200 && $code < 300;
+        if ($ok) {
+            try {
+                $now = $this->nowExpr();
+                $this->pdo->prepare("UPDATE ai_api_keys SET last_used_at = {$now} WHERE id = ?")->execute([$keyId]);
+                $this->pdo->prepare("UPDATE ai_provider_health SET state = 'CLOSED', failure_count = 0, cooldown_until = NULL, last_status_code = 200, last_error = NULL, last_latency_ms = ?, updated_at = {$now} WHERE provider = ? AND key_id = ?")
+                    ->execute([$latencyMs, $provider, $keyId]);
+            } catch (\Throwable) {}
+        } else {
+            if ($err === '' && is_string($raw) && $raw !== '') {
+                $dec = json_decode($raw, true);
+                if (is_array($dec)) {
+                    $err = trim((string)($dec['error']['message'] ?? $dec['0']['error']['message'] ?? $dec['message'] ?? ''));
+                }
+            }
+        }
         return [
             'ok'          => $ok,
             'key_id'      => $keyId,
             'provider'    => $provider,
+            'model'       => $model,
             'key_preview' => (string)$row['key_preview'],
             'http_code'   => $code,
             'latency_ms'  => $latencyMs,
-            'error'       => $ok ? null : ($err ?: "HTTP {$code}"),
+            'error'       => $ok ? null : ($err !== '' ? "HTTP {$code}: " . substr($err, 0, 180) : "HTTP {$code}"),
         ];
     }
 
@@ -289,30 +318,41 @@ class ApiKeyVaultService
     {
         $provider = strtolower(trim($provider));
         $keys = [];
+        $seenHashes = [];
         try {
             $st = $this->pdo->prepare("SELECT id, api_key_enc, key_preview, base_url FROM ai_api_keys WHERE provider = ? AND is_enabled = 1 ORDER BY priority ASC, id ASC");
             $st->execute([$provider]);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $row) {
                 $plain = $this->decrypt((string)$row['api_key_enc']);
                 if ($plain !== '') {
+                    $h = hash('sha256', $plain);
+                    if (isset($seenHashes[$h])) {
+                        continue;
+                    }
+                    $seenHashes[$h] = true;
                     $keys[] = [
                         'id'       => (int)$row['id'],
                         'key'      => $plain,
                         'preview'  => (string)$row['key_preview'],
                         'base_url' => (string)($row['base_url'] ?: (self::DEFAULT_BASE_URLS[$provider] ?? '')),
                     ];
+                } else {
+                    error_log("[SpectraOps Vault] Key #" . (int)$row['id'] . " ({$provider}) could not be decrypted with current APP_KEY/SPECTRA_VAULT_KEY.");
                 }
             }
         } catch (\Throwable) {}
 
         $envKey = $this->getEnvKey($provider);
         if ($envKey !== '') {
-            $keys[] = [
-                'id'       => 0,
-                'key'      => $envKey,
-                'preview'  => self::maskKey($envKey),
-                'base_url' => self::DEFAULT_BASE_URLS[$provider] ?? '',
-            ];
+            $h = hash('sha256', $envKey);
+            if (!isset($seenHashes[$h])) {
+                $keys[] = [
+                    'id'       => 0,
+                    'key'      => $envKey,
+                    'preview'  => self::maskKey($envKey),
+                    'base_url' => self::DEFAULT_BASE_URLS[$provider] ?? '',
+                ];
+            }
         }
         return $keys;
     }
@@ -354,9 +394,29 @@ class ApiKeyVaultService
         if ($raw === false || strlen($raw) <= 16) {
             return '';
         }
-        $key = hash('sha256', $this->vaultSecret(), true);
-        $plain = openssl_decrypt(substr($raw, 16), 'AES-256-CBC', $key, OPENSSL_RAW_DATA, substr($raw, 0, 16));
-        return is_string($plain) ? $plain : '';
+        $iv = substr($raw, 0, 16);
+        $cipher = substr($raw, 16);
+
+        $candidates = array_values(array_unique(array_filter([
+            $this->vaultSecret(),
+            trim((string)(getenv('APP_KEY') ?: '')),
+            trim((string)(getenv('SPECTRA_VAULT_KEY') ?: '')),
+            trim((string)(getenv('SPECTRA_WORKER_KEY') ?: '')),
+            'spectraops_vault_fallback_key',
+            'spectraops_dev_model_key',
+        ], static fn($s) => $s !== '')));
+
+        foreach ($candidates as $idx => $secret) {
+            $key = hash('sha256', $secret, true);
+            $plain = openssl_decrypt($cipher, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
+            if (is_string($plain) && preg_match('/^[\x21-\x7E]{8,512}$/', trim($plain))) {
+                if ($idx > 0) {
+                    error_log('[SpectraOps Vault] Decrypted API key using secondary/fallback secret; consider re-saving key under primary APP_KEY.');
+                }
+                return trim($plain);
+            }
+        }
+        return '';
     }
 
     private function vaultSecret(): string
@@ -371,13 +431,21 @@ class ApiKeyVaultService
 
     private function getEnvKey(string $provider): string
     {
-        return match ($provider) {
+        $val = match ($provider) {
             'gemini'   => trim((string)(getenv('GEMINI_API_KEY') ?: ($_ENV['GEMINI_API_KEY'] ?? ''))),
             'groq'     => trim((string)(getenv('GROQ_API_KEY') ?: ($_ENV['GROQ_API_KEY'] ?? ''))),
             'cerebras' => trim((string)(getenv('CEREBRAS_API_KEY') ?: ($_ENV['CEREBRAS_API_KEY'] ?? ''))),
             'openai'   => trim((string)(getenv('OPENAI_API_KEY') ?: ($_ENV['OPENAI_API_KEY'] ?? ''))),
             default    => '',
         };
+        if ($val === '' || str_starts_with(strtolower($val), 'your-') || $val === 'YOUR_API_KEY') {
+            return '';
+        }
+        // Guard against non-OpenAI keys (e.g. Gemini AQ./AIza, Groq gsk_, Cerebras csk-) accidentally pasted into OPENAI_API_KEY
+        if ($provider === 'openai' && (str_starts_with($val, 'AQ.') || str_starts_with($val, 'AIza') || str_starts_with($val, 'gsk_') || str_starts_with($val, 'csk-'))) {
+            return '';
+        }
+        return $val;
     }
 
     private function audit(string $action, array $args, int $userId): void

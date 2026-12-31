@@ -224,9 +224,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && !$isAdmi
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ai_diagnose') {
     header('Content-Type: application/json');
     $errorId = (int)($_POST['error_id'] ?? 0);
-    $apiKey = getenv('GROQ_API_KEY') ?: ($_ENV['GROQ_API_KEY'] ?? (getenv('GEMINI_API_KEY') ?: ($_ENV['GEMINI_API_KEY'] ?? '')));
-    if (empty($apiKey) || $apiKey === 'YOUR_API_KEY') {
-        echo json_encode(['success' => false, 'error' => 'GROQ_API_KEY is not configured or empty. Please set a valid API key in .env.']);
+    require_once dirname(__DIR__) . '/src/Services/ApiKeyVaultService.php';
+    $vaultCheck = new \FleetHub\Services\ApiKeyVaultService($pdo);
+    $apiKey = '';
+    foreach (\FleetHub\Services\ApiKeyVaultService::PROVIDERS as $prov) {
+        $usable = $vaultCheck->getUsableKeysForProvider($prov);
+        if (!empty($usable)) {
+            $apiKey = (string)$usable[0]['key'];
+            break;
+        }
+    }
+    if ($apiKey === '' || $apiKey === 'YOUR_API_KEY') {
+        echo json_encode(['success' => false, 'error' => 'No active AI API keys configured in Friday API Key Vault or .env.']);
         exit;
     }
 
@@ -4277,14 +4286,16 @@ if ($filterStatus !== 'all') {
           <div class="field">
             <label for="ai-agent-model">Model / Smart Router</label>
             <select class="select" id="ai-agent-model" name="model">
-              <option value="auto" selected>Auto (Friday Smart Router — Groq / OpenAI / Gemini)</option>
+              <option value="auto" selected>Auto (Friday Smart Router — Gemini / Groq / Cerebras / OpenAI)</option>
+              <option value="gemini-3.1-flash-lite">Gemini · 3.1 Flash Lite (Ultra-Fast Multimodal)</option>
+              <option value="gemini-3.5-flash-lite">Gemini · 3.5 Flash Lite (Balanced Reasoning &amp; Tools)</option>
               <option value="openai/gpt-oss-120b">Groq · GPT-OSS 120B (Fast Reasoning &amp; Replies)</option>
               <option value="qwen/qwen3.8-27b">Groq · Qwen 3.8 27B (Bilingual Arabic/English &amp; Proposals)</option>
               <option value="openai/gpt-oss-20b">Groq · GPT-OSS 20B (Ultra-Fast Summaries &amp; Briefings)</option>
+              <option value="gpt-oss-120b">Cerebras · GPT-OSS 120B (High-Speed Reasoning)</option>
+              <option value="qwen-3.8-27b">Cerebras · Qwen 3.8 27B (Fast Bilingual)</option>
               <option value="gpt-4o-mini">OpenAI · GPT-4o Mini (Balanced Reasoning)</option>
               <option value="gpt-4o">OpenAI · GPT-4o (Flagship Reasoning)</option>
-              <option value="gemini-3.8-flash">Gemini · 3.8 Flash (Fast, Multimodal)</option>
-              <option value="gemini-3.8-pro">Gemini · 3.8 Pro (Balanced Multimodal)</option>
             </select>
           </div>
           <div class="field">

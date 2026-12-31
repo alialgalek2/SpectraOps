@@ -27,9 +27,10 @@ class ProviderAiClient implements AiClient
         $this->provider = strtolower(trim((string)($provider ?? (getenv('AI_PROVIDER') ?: 'groq'))));
         $this->apiKey = trim((string)($apiKey ?? (getenv('AI_API_KEY') ?: (getenv('GROQ_API_KEY') ?: (getenv('GEMINI_API_KEY') ?: '')))));
         $defaultModel = match ($this->provider) {
-            'openai' => 'gpt-4o-mini',
-            'gemini' => 'gemini-3.8-flash',
-            default  => getenv('HOTFIX_GROQ_MODEL') ?: (getenv('DEFAULT_GROQ_MODEL') ?: 'openai/gpt-oss-120b'),
+            'openai'   => 'gpt-4o-mini',
+            'gemini'   => 'gemini-3.1-flash-lite',
+            'cerebras' => 'gpt-oss-120b',
+            default    => getenv('HOTFIX_GROQ_MODEL') ?: (getenv('DEFAULT_GROQ_MODEL') ?: 'openai/gpt-oss-120b'),
         };
         $this->model = trim((string)($model ?? (getenv('AI_MODEL') ?: $defaultModel)));
         $this->groqBaseUrl = rtrim(trim((string)(getenv('GROQ_BASE_URL') ?: 'https://api.groq.com/openai/v1')), '/');
@@ -42,6 +43,12 @@ class ProviderAiClient implements AiClient
 
     public function generatePatch(string $prompt): array
     {
+        if ($this->pdo === null) {
+            try {
+                require_once dirname(__DIR__) . '/Database.php';
+                $this->pdo = \FleetHub\Database::getConnection();
+            } catch (\Throwable) {}
+        }
         if ($this->pdo !== null) {
             $routed = $this->generateViaSmartRouter($prompt);
             if ($routed !== null) {

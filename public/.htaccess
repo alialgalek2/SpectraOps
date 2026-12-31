@@ -14,7 +14,9 @@ Options -MultiViews
     RewriteRule ^api/v1/heartbeat/?$ api/v1/heartbeat.php [L,QSA]
     RewriteRule ^api/v1/orders/provision/?$ api/v1/orders/provision.php [L,QSA]
     RewriteRule ^api/deployments/([0-9]+)/download-bundle/?$ api/v1/fleet.php?action=download_bundle&id=$1 [L,QSA]
+    RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^api/ai/(.*)$ api/ai/router.php?route=$1 [L,QSA]
+    RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^api/mobile/(.*)$ api/mobile/router.php?route=$1 [L,QSA]
     RewriteRule ^ai/briefing/?$ dashboard.php?page=ai_briefing [L,QSA]
     RewriteRule ^ai/commander/?$ dashboard.php?page=ai_commander [L,QSA]

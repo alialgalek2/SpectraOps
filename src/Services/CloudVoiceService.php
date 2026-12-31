@@ -31,9 +31,21 @@ class CloudVoiceService
             return ['ok' => false, 'error' => 'Audio file is missing or empty.'];
         }
 
-        $apiKey = trim((string)(getenv('GROQ_API_KEY') ?: ($_ENV['GROQ_API_KEY'] ?? '')));
+        $apiKey = '';
+        if ($this->pdo !== null) {
+            try {
+                require_once __DIR__ . '/ApiKeyVaultService.php';
+                $usable = (new ApiKeyVaultService($this->pdo))->getUsableKeysForProvider('groq');
+                if (!empty($usable)) {
+                    $apiKey = (string)$usable[0]['key'];
+                }
+            } catch (\Throwable) {}
+        }
         if ($apiKey === '') {
-            return ['ok' => false, 'error' => 'GROQ_API_KEY is not configured.'];
+            $apiKey = trim((string)(getenv('GROQ_API_KEY') ?: ($_ENV['GROQ_API_KEY'] ?? '')));
+        }
+        if ($apiKey === '') {
+            return ['ok' => false, 'error' => 'No Groq API key configured in API Key Vault or .env.'];
         }
         if (!function_exists('curl_init')) {
             return ['ok' => false, 'error' => 'cURL extension is unavailable.'];

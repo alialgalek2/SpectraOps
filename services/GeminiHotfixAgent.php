@@ -92,21 +92,49 @@ class GeminiHotfixAgent {
                     . "4. Ensure backward compatibility and zero breaking changes.";
         }
 
-        $buildPayload = static function (string $modelName) use ($prompt): string {
+        $messages = [
+            [
+                'role' => 'system',
+                'content' => 'Return a strict JSON object with keys: root_cause (string), fix_summary (string), suggested_version (string), fixed_file_path (string), corrected_code (string).',
+            ],
+            [
+                'role' => 'user',
+                'content' => $prompt,
+            ],
+        ];
+
+        $parsedFix = null;
+        $modelUsed = $this->model;
+
+        // Route via Unified Smart Router + API Key Vault first
+        try {
+            require_once dirname(__DIR__) . '/src/Database.php';
+            require_once dirname(__DIR__) . '/src/Services/SmartRouterService.php';
+            $pdo = \FleetHub\Database::getConnection();
+            $router = new \FleetHub\Services\SmartRouterService($pdo);
+            $routed = $router->route($messages, null, true, 'primary', 'hotfix_diagnose', $this->model);
+            $rawRouted = (string)($routed['data']['choices'][0]['message']['content'] ?? '');
+            if (str_starts_with(trim($rawRouted), '```')) {
+                $rawRouted = (string)preg_replace('/^```(?:json)?\s*|\s*```$/s', '', trim($rawRouted));
+            }
+            $decRouted = json_decode(trim($rawRouted), true);
+            if (is_array($decRouted) && !empty($decRouted['corrected_code'])) {
+                $parsedFix = $decRouted;
+                $modelUsed = (string)($routed['provider'] . '/' . $routed['model']);
+            }
+        } catch (\Throwable $routerErr) {
+            if ($this->apiKey === '' || $this->apiKey === 'YOUR_API_KEY') {
+                throw $routerErr;
+            }
+        }
+
+        if ($parsedFix === null) {
+        $buildPayload = static function (string $modelName) use ($messages): string {
             return (string)json_encode([
                 'model' => $modelName,
                 'temperature' => 0.2,
                 'response_format' => ['type' => 'json_object'],
-                'messages' => [
-                    [
-                        'role' => 'system',
-                        'content' => 'Return a strict JSON object with keys: root_cause (string), fix_summary (string), suggested_version (string), fixed_file_path (string), corrected_code (string).',
-                    ],
-                    [
-                        'role' => 'user',
-                        'content' => $prompt,
-                    ],
-                ],
+                'messages' => $messages,
             ], JSON_UNESCAPED_SLASHES);
         };
 
@@ -207,7 +235,8 @@ class GeminiHotfixAgent {
         $parsedFix = json_decode((string)$rawContent, true);
 
         if (!is_array($parsedFix) || empty($parsedFix['corrected_code'])) {
-            throw new RuntimeException("Groq returned invalid or unparseable structured response.");
+            throw new RuntimeException("AI provider returned invalid or unparseable structured response.");
+        }
         }
 
         $correctedCode = $parsedFix['corrected_code'];

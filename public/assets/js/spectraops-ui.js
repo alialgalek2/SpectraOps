@@ -635,6 +635,92 @@
         if (ci) ci.focus();
         return;
       }
+      // Decoupled AJAX Friday chat when no file attachment is present (displays reply immediately, audio runs async)
+      if (hasMsg && !hasFile) {
+        e.preventDefault();
+        var msgVal = ci.value.trim();
+        var streamEl = document.getElementById('cmd-stream');
+        var sessId = streamEl ? Number(streamEl.getAttribute('data-session-id') || '0') : 0;
+        var sendBtn = f.querySelector('button[type=submit]');
+        if (sendBtn) sendBtn.setAttribute('aria-busy', 'true');
+        ci.value = '';
+        var nowHm = new Date().toTimeString().slice(0, 5);
+        if (streamEl) {
+          var uDiv = document.createElement('div');
+          uDiv.className = 'cmd-msg is-user';
+          uDiv.innerHTML = '<div class="cmd-msg-head"><strong>Ali (GM)</strong><span class="mono">' + SO.esc(nowHm) + '</span></div>' +
+            '<div class="cmd-msg-body" dir="auto">' + SO.esc(msgVal) + '</div>';
+          streamEl.appendChild(uDiv);
+          streamEl.scrollTop = streamEl.scrollHeight;
+        }
+        SO.fetchWithCsrf('api/ai/router.php?route=commander/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ session_id: sessId, message: msgVal })
+        }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, json: j }; }); })
+          .then(function (res) {
+            if (sendBtn) sendBtn.removeAttribute('aria-busy');
+            if (!res.ok || !res.json || res.json.status !== 'success' || !res.json.data) {
+              var errTxt = (res.json && res.json.message) ? res.json.message : 'Friday request failed.';
+              SO.toast(errTxt);
+              if (streamEl) {
+                var eDiv = document.createElement('div');
+                eDiv.className = 'alert alert-danger';
+                eDiv.textContent = errTxt;
+                streamEl.appendChild(eDiv);
+                streamEl.scrollTop = streamEl.scrollHeight;
+              }
+              return;
+            }
+            var d = res.json.data;
+            if (streamEl) {
+              if (d.session_id) streamEl.setAttribute('data-session-id', String(d.session_id));
+              var toolsHtml = '';
+              if (Array.isArray(d.tool_trace) && d.tool_trace.length > 0) {
+                toolsHtml = '<div class="cmd-tools">' + d.tool_trace.map(function (tc) {
+                  var tSt = tc.status || 'ok';
+                  var tPill = tSt === 'ok' ? 'pill-ok' : (tSt === 'awaiting_confirm' ? 'pill-warn' : 'pill-crit');
+                  return '<span class="pill ' + tPill + ' mono">' + SO.esc((tSt === 'ok' ? '✓ ' : '') + (tc.tool || 'tool')) + '</span>';
+                }).join('') + '</div>';
+              }
+              var aDiv = document.createElement('div');
+              aDiv.className = 'cmd-msg';
+              var spk = d.spoken_reply || d.reply || '';
+              aDiv.innerHTML = '<div class="cmd-msg-head"><strong>Friday</strong><span class="mono">' + SO.esc(new Date().toTimeString().slice(0, 5)) + '</span></div>' +
+                toolsHtml +
+                '<div class="cmd-msg-body" dir="auto" data-spoken-reply="' + SO.esc(spk) + '">' + SO.esc(d.reply || '') + '</div>';
+              streamEl.appendChild(aDiv);
+              if (d.pending_action) {
+                var pCard = document.createElement('div');
+                pCard.className = 'alert alert-warning';
+                pCard.id = 'cmd-pending-card';
+                pCard.innerHTML = '<div style="flex:1;"><strong>Confirmation Required: <span class="mono">' + SO.esc(d.pending_action.tool_name || '') + '</span></strong>' +
+                  '<div class="cell-sub" style="margin-top:4px;">' + SO.esc(d.pending_action.summary || '') + '</div>' +
+                  '<div class="btn-row" style="margin-top:10px;">' +
+                  '<button type="button" class="btn btn-sm btn-primary" data-cmd-ajax-confirm="' + SO.esc(JSON.stringify(d.pending_action)) + '">Confirm &amp; Execute</button>' +
+                  '<button type="button" class="btn btn-sm" data-cmd-dismiss="#cmd-pending-card">Cancel</button>' +
+                  '</div></div>';
+                streamEl.appendChild(pCard);
+              }
+              streamEl.scrollTop = streamEl.scrollHeight;
+            }
+            var badge = document.getElementById('cmd-routing-badge');
+            if (badge && d.selected_display_name) {
+              badge.textContent = (d.routing_mode === 'auto' ? 'Auto → ' : '') + d.selected_display_name + (d.fallback_used ? ' (failover)' : '');
+              if (d.routing_reason) badge.title = d.routing_reason;
+            }
+            try {
+              if (localStorage.getItem('so_cmd_tts') === '1' && SO.speakBritish) {
+                SO.speakBritish(d.spoken_reply || d.reply || '');
+              }
+            } catch (_) {}
+          })
+          .catch(function () {
+            if (sendBtn) sendBtn.removeAttribute('aria-busy');
+            SO.toast('Network error contacting Friday');
+          });
+        return;
+      }
       try {
         if (localStorage.getItem('so_cmd_tts') === '1') {
           sessionStorage.setItem('so_cmd_pending_tts', '1');
@@ -868,6 +954,15 @@
   });
 
   /* ---- Friday tabs: show one pane group at a time (data-* only) ---- */
+  function showToolsSub(sub) {
+    var btns = document.querySelectorAll('[data-tools-sub]');
+    Array.prototype.forEach.call(btns, function (b) {
+      b.setAttribute('aria-current', b.getAttribute('data-tools-sub') === sub ? 'true' : 'false');
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-tools-subpane]'), function (p) {
+      p.hidden = p.getAttribute('data-tools-subpane') !== sub;
+    });
+  }
   function showFridayTab(name) {
     var tabs = document.querySelectorAll('[data-friday-tab]');
     Array.prototype.forEach.call(tabs, function (t) {
@@ -876,92 +971,267 @@
     Array.prototype.forEach.call(document.querySelectorAll('[data-friday-pane]'), function (p) {
       p.hidden = p.getAttribute('data-friday-pane') !== name;
     });
+    var side = document.querySelector('.cmd-grid > .hf-side');
+    if (side) side.hidden = (name === 'chat' || name === 'tools');
     Array.prototype.forEach.call(document.querySelectorAll('.cmd-grid'), function (g) {
       g.setAttribute('data-friday-view', name);
     });
   }
+  SO.showFridayTab = showFridayTab;
+  SO.showToolsSub = showToolsSub;
   document.addEventListener('click', function (e) {
+    var subBtn = e.target && e.target.closest ? e.target.closest('[data-tools-sub]') : null;
+    if (subBtn) {
+      e.preventDefault();
+      showToolsSub(subBtn.getAttribute('data-tools-sub'));
+      return;
+    }
+    var openVaultBtn = e.target && e.target.closest ? e.target.closest('[data-open-vault-page]') : null;
+    if (openVaultBtn) {
+      e.preventDefault();
+      SO.close();
+      var details = openVaultBtn.closest('details');
+      if (details) details.removeAttribute('open');
+      showFridayTab('tools');
+      showToolsSub('vault');
+      var fp = document.getElementById('friday-tools-page');
+      if (fp && fp.scrollIntoView) fp.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
     var t = e.target && e.target.closest ? e.target.closest('[data-friday-tab]') : null;
     if (!t) return;
     showFridayTab(t.getAttribute('data-friday-tab'));
   });
   document.addEventListener('DOMContentLoaded', function () {
-    if (document.querySelector('[data-friday-tab]')) showFridayTab('chat');
+    if (document.querySelector('[data-friday-tab]')) {
+      var initTab = 'chat';
+      try {
+        var sp = new URLSearchParams(window.location.search || '');
+        if (sp.get('tab') && document.querySelector('[data-friday-tab="' + sp.get('tab') + '"]')) {
+          initTab = sp.get('tab');
+        } else if (window.location.hash === '#friday-tools-page' || window.location.hash === '#friday-tools') {
+          initTab = 'tools';
+        }
+      } catch (_) {}
+      showFridayTab(initTab);
+      showToolsSub('vault');
+    }
 
-    /* ---- API Key Vault, Router Health, Executive Pulse, Watchdog & Notifications ---- */
-    var csrfMeta = document.querySelector('meta[name="csrf-token"]');
-    var csrfTok = csrfMeta ? csrfMeta.getAttribute('content') || '' : '';
+    /* ---- Full-Page API Key Vault, Router Health & Logs, Executive Pulse, Watchdog & Notifications ---- */
     function apiCall(route, method, body) {
-      var opts = { method: method || 'GET', credentials: 'same-origin', headers: {} };
-      if (csrfTok) opts.headers['X-CSRF-Token'] = csrfTok;
+      var opts = { method: method || 'GET', headers: {} };
       if (method === 'POST') {
         opts.headers['Content-Type'] = 'application/json';
         var payload = body || {};
-        if (csrfTok && !payload.csrf_token) payload.csrf_token = csrfTok;
+        var tok = SO.getCsrfToken();
+        if (tok && !payload.csrf_token) payload.csrf_token = tok;
         opts.body = JSON.stringify(payload);
       }
-      return fetch('api/ai/router.php?route=' + route, opts).then(function (r) { return r.json(); });
+      return SO.fetchWithCsrf('api/ai/router.php?route=' + route, opts).then(function (r) {
+        return r.json().then(function (j) { return j; });
+      });
     }
     function esc(s) {
       return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
+    function setVaultMsg(text, cls) {
+      var m = document.getElementById('so-vault-msg');
+      if (!m) return;
+      m.textContent = text;
+      m.className = 'pill ' + (cls || 'pill-info') + ' mono';
+    }
 
-    // 1. Vault & Router Health inside #so-vault-root
     var vaultRoot = document.getElementById('so-vault-root');
+    var currentProviderOrder = ['gemini', 'groq', 'cerebras', 'openai'];
+
     function loadVault() {
       if (!vaultRoot) return;
       Promise.all([
         apiCall('vault/list', 'GET'),
-        apiCall('router/health', 'GET')
-      ]).then(function (pair) {
-        var vRes = pair[0], hRes = pair[1];
-        if (!vRes || vRes.status !== 'success' || !vRes.data || !vRes.data.providers) return;
-        var healthMap = {};
-        ((hRes && hRes.data && hRes.data.health) || []).forEach(function (h) {
-          healthMap[h.provider + ':' + h.key_id] = h;
+        apiCall('router/health', 'GET'),
+        apiCall('router/logs&limit=25', 'GET')
+      ]).then(function (resArr) {
+        var vRes = resArr[0], hRes = resArr[1], lRes = resArr[2];
+        if (!vRes || vRes.status !== 'success' || !vRes.data || !Array.isArray(vRes.data.providers)) {
+          vaultRoot.innerHTML = '<section class="panel"><div class="panel-body alert alert-danger">Failed to load API Key Vault.</div></section>';
+          return;
+        }
+        var providers = vRes.data.providers;
+        currentProviderOrder = providers.map(function (p) { return p.provider; });
+        var healthRows = (hRes && hRes.data && Array.isArray(hRes.data.health)) ? hRes.data.health : [];
+        var logRows = (lRes && lRes.data && Array.isArray(lRes.data.logs)) ? lRes.data.logs : [];
+
+        var healthByKey = {};
+        healthRows.forEach(function (h) {
+          var hk = h.provider + ':' + h.key_id;
+          if (!healthByKey[hk] || h.state === 'OPEN') healthByKey[hk] = h;
         });
-        var rows = vRes.data.providers.map(function (p) {
-          var keysHtml = (p.keys || []).map(function (k) {
-            var h = healthMap[p.provider + ':' + k.id];
-            var st = h ? h.state : 'CLOSED';
-            var stCls = st === 'CLOSED' ? 'pill-ok' : (st === 'OPEN' ? 'pill-crit' : 'pill-warn');
-            var cd = (h && h.cooldown_until) ? ' · ' + esc(h.cooldown_until.slice(11, 19)) : '';
-            return '<div class="btn-row" style="justify-content:space-between; padding:4px 0;">' +
-              '<span class="mono">' + esc(k.key_preview) + ' <span class="dim">(' + esc(k.label) + ')</span> <span class="pill ' + stCls + '">' + esc(st) + cd + '</span></span>' +
-              '<span class="btn-row">' +
-                '<button type="button" class="btn btn-sm" data-vault-test="' + k.id + '">Test</button>' +
-                '<button type="button" class="btn btn-sm btn-ghost" data-vault-toggle="' + k.id + '" data-en="' + (k.is_enabled ? '0' : '1') + '">' + (k.is_enabled ? 'Disable' : 'Enable') + '</button>' +
-                '<button type="button" class="btn btn-sm btn-danger" data-vault-del="' + k.id + '">Del</button>' +
-              '</span></div>';
-          }).join('') || '<span class="dim">' + (p.env_key_set ? '.env key active' : 'No keys configured') + '</span>';
-          return '<tr><td class="mono"><strong>' + esc(p.provider) + '</strong></td>' +
-            '<td><button type="button" class="btn btn-sm ' + (p.is_enabled ? 'btn-primary' : 'btn-ghost') + '" data-prov-toggle="' + esc(p.provider) + '" data-en="' + (p.is_enabled ? '0' : '1') + '">' + (p.is_enabled ? 'Enabled' : 'Disabled') + '</button></td>' +
-            '<td>' + keysHtml + '</td></tr>';
+
+        var totalKeys = 0;
+        providers.forEach(function (p) { totalKeys += (p.keys || []).length; });
+
+        // 1. Provider Priority & Master Routing Table
+        var provRowsHtml = providers.map(function (p, idx) {
+          var hCounts = p.health || { closed: 0, open: 0, half_open: 0 };
+          var keyCount = (p.keys || []).length;
+          var poolText = keyCount + ' vault key' + (keyCount === 1 ? '' : 's') + (p.env_key_set ? ' + .env fallback' : '');
+          return '<tr>' +
+            '<td class="mono num" style="width:90px;">' +
+              '<div class="btn-row" style="justify-content:flex-end;">' +
+                '<strong>#' + (idx + 1) + '</strong>' +
+                '<button type="button" class="btn btn-sm btn-ghost" data-prov-move="up" data-prov="' + esc(p.provider) + '" ' + (idx === 0 ? 'disabled' : '') + ' title="Move higher priority">&uarr;</button>' +
+                '<button type="button" class="btn btn-sm btn-ghost" data-prov-move="down" data-prov="' + esc(p.provider) + '" ' + (idx === providers.length - 1 ? 'disabled' : '') + ' title="Move lower priority">&darr;</button>' +
+              '</div>' +
+            '</td>' +
+            '<td><div class="cell-main"><strong class="mono">' + esc(p.provider.toUpperCase()) + '</strong><span class="cell-sub mono">' + esc(p.base_url || '') + '</span></div></td>' +
+            '<td class="mono">' + esc(poolText) + '</td>' +
+            '<td>' +
+              '<div class="btn-row">' +
+                '<span class="pill pill-ok mono">CLOSED: ' + Number(hCounts.closed || 0) + '</span>' +
+                '<span class="pill ' + (Number(hCounts.open || 0) > 0 ? 'pill-crit' : 'pill-dead') + ' mono">OPEN: ' + Number(hCounts.open || 0) + '</span>' +
+                (Number(hCounts.half_open || 0) > 0 ? '<span class="pill pill-warn mono">HALF_OPEN: ' + Number(hCounts.half_open) + '</span>' : '') +
+              '</div>' +
+            '</td>' +
+            '<td><span class="pill ' + (p.is_enabled ? 'pill-ok' : 'pill-dead') + '">' + (p.is_enabled ? 'Enabled' : 'Disabled') + '</span></td>' +
+            '<td class="col-actions">' +
+              '<button type="button" class="btn btn-sm ' + (p.is_enabled ? 'btn-ghost' : 'btn-primary') + '" data-prov-toggle="' + esc(p.provider) + '" data-en="' + (p.is_enabled ? '0' : '1') + '">' + (p.is_enabled ? 'Disable Provider' : 'Enable Provider') + '</button>' +
+            '</td>' +
+          '</tr>';
         }).join('');
+
+        // 2. Encrypted API Keys Table
+        var allKeys = [];
+        providers.forEach(function (p) {
+          (p.keys || []).forEach(function (k) { allKeys.push(k); });
+        });
+        var keyRowsHtml = allKeys.length === 0
+          ? '<tr><td colspan="8" class="dim" style="text-align:center; padding:24px;">No API keys stored in Vault yet. Add keys below to enable multi-key rotation.</td></tr>'
+          : allKeys.map(function (k) {
+              var h = healthByKey[k.provider + ':' + k.id];
+              var st = h ? h.state : 'CLOSED';
+              var stCls = st === 'CLOSED' ? 'pill-ok' : (st === 'OPEN' ? 'pill-crit' : 'pill-warn');
+              var cd = (h && h.cooldown_until) ? ' until ' + esc(h.cooldown_until.slice(11, 19)) + ' UTC' : '';
+              return '<tr>' +
+                '<td class="mono">#' + Number(k.id) + '</td>' +
+                '<td><span class="tag mono">' + esc(k.provider) + '</span></td>' +
+                '<td><strong>' + esc(k.label) + '</strong></td>' +
+                '<td class="mono"><code>' + esc(k.key_preview) + '</code></td>' +
+                '<td class="mono num">' + Number(k.priority || 10) + '</td>' +
+                '<td>' +
+                  '<span class="pill ' + (k.is_enabled ? stCls : 'pill-dead') + ' mono">' + (k.is_enabled ? esc(st + cd) : 'DISABLED') + '</span>' +
+                '</td>' +
+                '<td class="mono dim">' + Number(k.failure_count || 0) + ' fails · ' + esc(k.last_used_at ? k.last_used_at.slice(5, 16) : 'never') +
+                  '<div id="so-key-test-' + Number(k.id) + '" class="cell-sub mono"></div>' +
+                '</td>' +
+                '<td class="col-actions">' +
+                  '<div class="btn-row" style="justify-content:flex-end;">' +
+                    '<button type="button" class="btn btn-sm btn-primary" data-vault-test="' + Number(k.id) + '">Test Key</button>' +
+                    '<button type="button" class="btn btn-sm" data-vault-replace-open="' + Number(k.id) + '" data-label="' + esc(k.label) + '">Replace</button>' +
+                    '<button type="button" class="btn btn-sm btn-ghost" data-vault-toggle="' + Number(k.id) + '" data-en="' + (k.is_enabled ? '0' : '1') + '">' + (k.is_enabled ? 'Disable' : 'Enable') + '</button>' +
+                    '<button type="button" class="btn btn-sm btn-danger" data-vault-del="' + Number(k.id) + '">Delete</button>' +
+                  '</div>' +
+                '</td>' +
+              '</tr>' +
+              '<tr id="so-replace-row-' + Number(k.id) + '" hidden>' +
+                '<td colspan="8" style="background:var(--panel-2);">' +
+                  '<form class="btn-row" data-vault-replace-form="' + Number(k.id) + '" style="flex-wrap:wrap; gap:8px;">' +
+                    '<span class="mono">Replace Key #' + Number(k.id) + ':</span>' +
+                    '<input class="input mono" type="password" name="api_key" placeholder="Paste new API key (AES-256-CBC encrypted)" required style="min-width:260px; flex:1;">' +
+                    '<input class="input" type="text" name="label" value="' + esc(k.label) + '" placeholder="Label" style="width:180px;">' +
+                    '<button type="submit" class="btn btn-sm btn-primary">Save Replacement</button>' +
+                    '<button type="button" class="btn btn-sm btn-ghost" data-vault-replace-cancel="' + Number(k.id) + '">Cancel</button>' +
+                  '</form>' +
+                '</td>' +
+              '</tr>';
+            }).join('');
+
+        // 3. Circuit Breaker Health Table
+        var cbRowsHtml = healthRows.length === 0
+          ? '<tr><td colspan="7" class="dim" style="text-align:center; padding:18px;">All circuits CLOSED (no active cooldowns or failures recorded).</td></tr>'
+          : healthRows.map(function (h) {
+              var st = h.state || 'CLOSED';
+              var stCls = st === 'CLOSED' ? 'pill-ok' : (st === 'OPEN' ? 'pill-crit' : 'pill-warn');
+              return '<tr>' +
+                '<td><span class="tag mono">' + esc(h.provider) + '</span></td>' +
+                '<td class="mono">' + (Number(h.key_id) > 0 ? '#' + Number(h.key_id) : '.env') + '</td>' +
+                '<td class="mono">' + esc(h.model_key || '—') + '</td>' +
+                '<td><span class="pill ' + stCls + ' mono">' + esc(st) + '</span></td>' +
+                '<td class="mono">' + esc(h.cooldown_until || '—') + '</td>' +
+                '<td class="mono">' + (h.last_status_code ? 'HTTP ' + Number(h.last_status_code) : '—') + (h.last_latency_ms ? ' · ' + Number(h.last_latency_ms) + 'ms' : '') + ' (' + Number(h.failure_count || 0) + ' fails)</td>' +
+                '<td class="dim mono" style="max-width:280px;"><div class="truncate" title="' + esc(h.last_error || '') + '">' + esc(h.last_error || '—') + '</div></td>' +
+              '</tr>';
+            }).join('');
+
+        // 4. Recent Smart Router Call Logs Table
+        var logsHtml = logRows.length === 0
+          ? '<tr><td colspan="8" class="dim" style="text-align:center; padding:18px;">No Smart Router calls logged yet. Send a message to Friday or test a key.</td></tr>'
+          : logRows.map(function (l) {
+              var ok = l.status === 'ok';
+              return '<tr>' +
+                '<td class="mono dim nowrap">' + esc((l.created_at || '').slice(5, 19)) + '</td>' +
+                '<td class="mono">' + esc(l.caller || '—') + '</td>' +
+                '<td><span class="tag mono">' + esc(l.tier || 'primary') + '</span></td>' +
+                '<td class="mono"><strong>' + esc(l.provider) + '</strong> <span class="dim">(' + esc(l.key_preview || (Number(l.key_id) > 0 ? '#' + l.key_id : '.env')) + ')</span></td>' +
+                '<td class="mono">' + esc(l.model_key || '') + '</td>' +
+                '<td><span class="pill ' + (ok ? 'pill-ok' : 'pill-crit') + ' mono">' + esc((l.status || '').toUpperCase()) + (l.http_code ? ' ' + l.http_code : '') + '</span></td>' +
+                '<td class="mono num">' + (l.latency_ms != null ? Number(l.latency_ms) + ' ms' : '—') + '</td>' +
+                '<td class="dim mono" style="max-width:260px;"><div class="truncate" title="' + esc(l.failover_reason || '') + '">' + esc(l.failover_reason || '—') + '</div></td>' +
+              '</tr>';
+            }).join('');
+
         vaultRoot.innerHTML =
-          '<div class="table-wrap"><table class="table"><thead><tr><th>Provider</th><th>State</th><th>Encrypted Keys &amp; Health</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-          '<form class="btn-row" id="so-vault-add-form" style="flex-wrap:wrap; gap:6px;">' +
-            '<select class="select" name="provider" style="width:auto;"><option value="gemini">gemini</option><option value="groq">groq</option><option value="cerebras">cerebras</option><option value="openai">openai</option></select>' +
-            '<input class="input mono" name="api_key" placeholder="API Key (stored encrypted)" required style="min-width:200px; flex:1;">' +
-            '<input class="input" name="label" placeholder="Label" style="width:120px;">' +
-            '<button type="submit" class="btn btn-sm btn-primary">Add Key</button>' +
-          '</form>' +
-          '<div class="btn-row" style="gap:6px;"><span class="dim mono" id="so-vault-msg"></span></div>';
-      }).catch(function () {});
+          '<section class="panel">' +
+            '<div class="panel-head"><h2>Provider Failover Priority &amp; Master Controls</h2><small>Failover chain: ' + esc(currentProviderOrder.join(' → ')) + '</small></div>' +
+            '<div class="table-wrap"><table class="table"><thead><tr><th class="num">Order</th><th>Provider &amp; Endpoint</th><th>Key Pool</th><th>Circuit Health</th><th>State</th><th class="col-actions"><span class="sr-only">Toggle</span></th></tr></thead><tbody>' + provRowsHtml + '</tbody></table></div>' +
+          '</section>' +
+          '<section class="panel">' +
+            '<div class="panel-head"><h2>Encrypted Multi-Key API Vault (AES-256-CBC)</h2><small>' + totalKeys + ' encrypted key(s) · plaintext never exposed</small></div>' +
+            '<div class="table-wrap"><table class="table"><thead><tr><th>ID</th><th>Provider</th><th>Label</th><th>Masked Key</th><th class="num">Priority</th><th>Circuit</th><th>Telemetry</th><th class="col-actions"><span class="sr-only">Actions</span></th></tr></thead><tbody>' + keyRowsHtml + '</tbody></table></div>' +
+            '<div class="panel-body" style="border-top:1px solid var(--line);">' +
+              '<form id="so-vault-add-form" class="stack" style="gap:10px;">' +
+                '<strong style="font-size:12.5px;">Add Encrypted API Key to Rotation Pool</strong>' +
+                '<div class="btn-row" style="flex-wrap:wrap; gap:8px;">' +
+                  '<select class="select" name="provider" aria-label="Provider" style="width:150px;">' +
+                    '<option value="gemini">gemini</option>' +
+                    '<option value="groq">groq</option>' +
+                    '<option value="cerebras">cerebras</option>' +
+                    '<option value="openai">openai</option>' +
+                  '</select>' +
+                  '<input class="input mono" type="password" name="api_key" placeholder="Paste API Key (encrypted on save)" required style="min-width:240px; flex:2;">' +
+                  '<input class="input" type="text" name="label" placeholder="Label (e.g. Primary Gemini)" style="min-width:160px; flex:1;">' +
+                  '<input class="input mono" type="number" name="priority" value="10" min="1" max="999" title="Priority (lower = tried first)" style="width:90px;">' +
+                  '<input class="input mono" type="url" name="base_url" placeholder="Custom Base URL (optional)" style="min-width:200px; flex:1;">' +
+                  '<button type="submit" class="btn btn-primary">Add Key to Vault</button>' +
+                '</div>' +
+              '</form>' +
+            '</div>' +
+          '</section>' +
+          '<section class="panel">' +
+            '<div class="panel-head"><h2>Circuit Breaker Health Matrix (ai_provider_health)</h2><small>CLOSED / OPEN / HALF_OPEN per key &amp; model</small></div>' +
+            '<div class="table-wrap"><table class="table"><thead><tr><th>Provider</th><th>Key</th><th>Model</th><th>State</th><th>Cooldown Until</th><th>Last HTTP &amp; Latency</th><th>Last Error</th></tr></thead><tbody>' + cbRowsHtml + '</tbody></table></div>' +
+          '</section>' +
+          '<section class="panel">' +
+            '<div class="panel-head"><h2>Recent Smart Router Execution Logs (ai_router_logs)</h2><small>Latest 25 calls across Friday, AI Hotfix &amp; Workforce</small></div>' +
+            '<div class="table-wrap"><table class="table"><thead><tr><th>UTC Time</th><th>Caller</th><th>Tier</th><th>Provider &amp; Key</th><th>Model</th><th>Result</th><th class="num">Latency</th><th>Failover Reason</th></tr></thead><tbody>' + logsHtml + '</tbody></table></div>' +
+          '</section>';
+      }).catch(function () {
+        setVaultMsg('Failed to fetch Vault data', 'pill-crit');
+      });
     }
     if (vaultRoot) loadVault();
 
     // 2. Executive Pulse
     function loadPulse() {
-      var el = document.querySelector('[data-pulse-summary]');
-      if (!el) return;
+      var els = document.querySelectorAll('[data-pulse-summary]');
+      if (!els.length) return;
       apiCall('executive/pulse', 'GET').then(function (res) {
         if (!res || res.status !== 'success' || !res.data) return;
         var d = res.data;
-        el.textContent = 'P1: ' + d.pillar_1_core.deployments_online + '/' + d.pillar_1_core.deployments_total +
-          ' online · ' + d.pillar_1_core.open_errors + ' err · ' + d.pillar_1_core.open_tickets + ' tkt | ' +
-          'P2: ' + (d.pillar_2_hotfix.stalled ? d.pillar_2_hotfix.stalled.length : 0) + ' stalled | ' +
-          'P3: ' + d.pillar_3_workforce.agents_on_auto + '/' + d.pillar_3_workforce.agents_total + ' auto';
+        var txt = 'Pillar 1 (Core): ' + d.pillar_1_core.deployments_online + '/' + d.pillar_1_core.deployments_total +
+          ' online · ' + d.pillar_1_core.open_errors + ' err · ' + d.pillar_1_core.open_tickets + ' tickets | ' +
+          'Pillar 2 (Hotfix): ' + (d.pillar_2_hotfix.stalled ? d.pillar_2_hotfix.stalled.length : 0) + ' stalled | ' +
+          'Pillar 3 (Workforce): ' + d.pillar_3_workforce.agents_on_auto + '/' + d.pillar_3_workforce.agents_total + ' agents on Auto';
+        Array.prototype.forEach.call(els, function (el) { el.textContent = txt; });
       }).catch(function () {});
     }
     loadPulse();
@@ -979,7 +1249,7 @@
       if (document.getElementById('so-n-' + n.id)) return;
       var el = document.createElement('div');
       el.id = 'so-n-' + n.id;
-      el.className = 'alert ' + (n.severity === 'critical' ? 'alert-danger' : 'alert-info');
+      el.className = 'alert ' + (n.severity === 'critical' ? 'alert-danger' : (n.severity === 'warning' ? 'alert-warning' : 'alert-info'));
       el.innerHTML = '<div><strong>' + esc(n.title) + '</strong><div class="cell-sub">' + esc(n.message) + '</div>' +
         '<div class="btn-row" style="margin-top:6px;">' +
           '<button type="button" class="btn btn-sm" data-notif-ack="' + n.id + '">Acknowledge</button>' +
@@ -1007,59 +1277,194 @@
       setInterval(pollNotifications, 30000);
     }
 
-    // Delegated click & submit handlers
+    // Delegated submit handlers for Add & Replace Key
     document.addEventListener('submit', function (e) {
       if (e.target && e.target.id === 'so-vault-add-form') {
         e.preventDefault();
         var fd = new FormData(e.target);
+        setVaultMsg('Encrypting & saving key…', 'pill-info');
         apiCall('vault/keys/add', 'POST', {
           provider: fd.get('provider'),
           api_key: fd.get('api_key'),
-          label: fd.get('label')
+          label: fd.get('label'),
+          priority: Number(fd.get('priority') || 10),
+          base_url: fd.get('base_url') || null
         }).then(function (r) {
-          var m = document.getElementById('so-vault-msg');
-          if (m) m.textContent = (r && r.status === 'success') ? 'Key added: ' + r.data.key_preview : (r && r.message) || 'Error';
-          loadVault();
+          if (r && r.status === 'success' && r.data) {
+            setVaultMsg('Added ' + r.data.provider + ' key (' + r.data.key_preview + ')', 'pill-ok');
+            SO.toast('Saved encrypted key ' + r.data.key_preview);
+            loadVault();
+            loadPulse();
+          } else {
+            setVaultMsg((r && r.message) ? r.message : 'Failed to add key', 'pill-crit');
+          }
+        });
+        return;
+      }
+      if (e.target && e.target.hasAttribute('data-vault-replace-form')) {
+        e.preventDefault();
+        var rId = Number(e.target.getAttribute('data-vault-replace-form'));
+        var rFd = new FormData(e.target);
+        setVaultMsg('Replacing key #' + rId + '…', 'pill-info');
+        apiCall('vault/keys/replace', 'POST', {
+          id: rId,
+          api_key: rFd.get('api_key'),
+          label: rFd.get('label')
+        }).then(function (r) {
+          if (r && r.status === 'success' && r.data) {
+            setVaultMsg('Replaced key #' + rId + ' (' + r.data.key_preview + ')', 'pill-ok');
+            SO.toast('Replaced key #' + rId);
+            loadVault();
+          } else {
+            setVaultMsg((r && r.message) ? r.message : 'Replace failed', 'pill-crit');
+          }
         });
       }
     });
+
+    // Delegated click handlers for Vault, Router, Watchdog, Notifications, Audio & AJAX Confirm
     document.addEventListener('click', function (e) {
       var t = e.target && e.target.closest ? e.target.closest('button') : null;
       if (!t) return;
-      if (t.hasAttribute('data-cmd-stop-audio')) { SO.stopAudio(); return; }
+      if (t.hasAttribute('data-cmd-stop-audio')) {
+        SO.stopAudio();
+        SO.toast('Audio playback stopped');
+        return;
+      }
+      if (t.hasAttribute('data-cmd-ajax-confirm')) {
+        var pa = {};
+        try { pa = JSON.parse(t.getAttribute('data-cmd-ajax-confirm') || '{}'); } catch (_) {}
+        t.disabled = true;
+        apiCall('commander/confirm', 'POST', {
+          session_id: pa.session_id || 0,
+          tool_name: pa.tool_name || '',
+          args: pa.args || {}
+        }).then(function (r) {
+          var card = document.getElementById('cmd-pending-card');
+          if (card) card.remove();
+          SO.toast((r && r.status === 'success') ? ('Confirmed & executed ' + (pa.tool_name || 'action')) : ((r && r.message) || 'Confirmation failed'));
+        });
+        return;
+      }
+      if (t.hasAttribute('data-vault-refresh')) {
+        setVaultMsg('Refreshing Vault & health…', 'pill-info');
+        loadVault();
+        loadPulse();
+        setTimeout(function () { setVaultMsg('Vault Synced', 'pill-ok'); }, 400);
+        return;
+      }
       if (t.hasAttribute('data-notif-perm')) {
-        if (typeof Notification !== 'undefined') Notification.requestPermission();
+        if (typeof Notification !== 'undefined') {
+          Notification.requestPermission().then(function (p) {
+            SO.toast('Browser notifications: ' + p);
+          });
+        } else {
+          SO.toast('Browser Notification API unavailable; using in-app alerts');
+        }
+        return;
+      }
+      if (t.hasAttribute('data-notif-test')) {
+        apiCall('notifications/test', 'POST', { severity: 'info' }).then(function (r) {
+          SO.toast('Dispatched test alert');
+          pollNotifications();
+        });
         return;
       }
       if (t.hasAttribute('data-watchdog-run')) {
         t.disabled = true;
+        setVaultMsg('Running Watchdog sweep…', 'pill-info');
         apiCall('watchdog/run', 'POST', {}).then(function (r) {
           t.disabled = false;
-          var m = document.getElementById('so-vault-msg');
-          if (m && r && r.data) m.textContent = 'Watchdog: recovered ' + r.data.recovered_hotfixes.length + ' hotfix, ' + r.data.recovered_tasks.length + ' task(s).';
+          if (r && r.status === 'success' && r.data) {
+            var msg = 'Watchdog: recovered ' + (r.data.recovered_hotfixes || []).length + ' hotfix, ' + (r.data.recovered_tasks || []).length + ' task(s)';
+            setVaultMsg(msg, 'pill-ok');
+            SO.toast(msg);
+          } else {
+            setVaultMsg('Watchdog failed', 'pill-crit');
+          }
           loadPulse();
+          loadVault();
+        }).catch(function () { t.disabled = false; });
+        return;
+      }
+      if (t.hasAttribute('data-prov-move')) {
+        var dir = t.getAttribute('data-prov-move');
+        var prov = t.getAttribute('data-prov');
+        var idx = currentProviderOrder.indexOf(prov);
+        if (idx === -1) return;
+        var swapIdx = dir === 'up' ? idx - 1 : idx + 1;
+        if (swapIdx < 0 || swapIdx >= currentProviderOrder.length) return;
+        var nextOrder = currentProviderOrder.slice();
+        var tmp = nextOrder[idx];
+        nextOrder[idx] = nextOrder[swapIdx];
+        nextOrder[swapIdx] = tmp;
+        setVaultMsg('Saving priority order…', 'pill-info');
+        apiCall('vault/providers/order', 'POST', { order: nextOrder }).then(function (r) {
+          if (r && r.status === 'success') {
+            setVaultMsg('Order: ' + nextOrder.join(' → '), 'pill-ok');
+            loadVault();
+          }
         });
         return;
       }
       if (t.hasAttribute('data-vault-test')) {
         var kid = Number(t.getAttribute('data-vault-test'));
-        var m = document.getElementById('so-vault-msg');
-        if (m) m.textContent = 'Testing key #' + kid + '…';
+        var stCell = document.getElementById('so-key-test-' + kid);
+        t.disabled = true;
+        if (stCell) stCell.innerHTML = '<span class="pill pill-info mono">Pinging…</span>';
+        setVaultMsg('Testing key #' + kid + '…', 'pill-info');
         apiCall('vault/keys/test', 'POST', { id: kid }).then(function (r) {
-          if (m && r && r.data) m.textContent = r.data.ok ? ('Key OK (' + r.data.latency_ms + 'ms)') : ('Key failed: ' + (r.data.error || r.data.http_code));
-        });
+          t.disabled = false;
+          if (r && r.data && r.data.ok) {
+            var okTxt = '200 OK · ' + r.data.latency_ms + ' ms' + (r.data.model ? ' (' + r.data.model + ')' : '');
+            if (stCell) stCell.innerHTML = '<span class="pill pill-ok mono">' + esc(okTxt) + '</span>';
+            setVaultMsg('Key #' + kid + ' OK (' + r.data.latency_ms + ' ms)', 'pill-ok');
+          } else {
+            var errDetail = (r && r.data && r.data.error) ? r.data.error : ((r && r.message) || 'Test failed');
+            if (stCell) stCell.innerHTML = '<span class="pill pill-crit mono">' + esc(errDetail) + '</span>';
+            setVaultMsg('Key #' + kid + ' failed: ' + errDetail, 'pill-crit');
+          }
+        }).catch(function () { t.disabled = false; });
+        return;
+      }
+      if (t.hasAttribute('data-vault-replace-open')) {
+        var rkid = Number(t.getAttribute('data-vault-replace-open'));
+        var rRow = document.getElementById('so-replace-row-' + rkid);
+        if (rRow) rRow.hidden = !rRow.hidden;
+        return;
+      }
+      if (t.hasAttribute('data-vault-replace-cancel')) {
+        var ckid = Number(t.getAttribute('data-vault-replace-cancel'));
+        var cRow = document.getElementById('so-replace-row-' + ckid);
+        if (cRow) cRow.hidden = true;
         return;
       }
       if (t.hasAttribute('data-vault-toggle')) {
-        apiCall('vault/keys/toggle', 'POST', { id: Number(t.getAttribute('data-vault-toggle')), is_enabled: t.getAttribute('data-en') === '1' }).then(loadVault);
+        apiCall('vault/keys/toggle', 'POST', { id: Number(t.getAttribute('data-vault-toggle')), is_enabled: t.getAttribute('data-en') === '1' }).then(function () {
+          setVaultMsg('Key status updated', 'pill-ok');
+          loadVault();
+          loadPulse();
+        });
         return;
       }
       if (t.hasAttribute('data-vault-del')) {
-        apiCall('vault/keys/delete', 'POST', { id: Number(t.getAttribute('data-vault-del')) }).then(loadVault);
+        var delId = Number(t.getAttribute('data-vault-del'));
+        if (!window.confirm('Delete API key #' + delId + ' from Vault?')) return;
+        apiCall('vault/keys/delete', 'POST', { id: delId }).then(function () {
+          setVaultMsg('Deleted key #' + delId, 'pill-warn');
+          loadVault();
+          loadPulse();
+        });
         return;
       }
       if (t.hasAttribute('data-prov-toggle')) {
-        apiCall('vault/providers/toggle', 'POST', { provider: t.getAttribute('data-prov-toggle'), is_enabled: t.getAttribute('data-en') === '1' }).then(loadVault);
+        var tProv = t.getAttribute('data-prov-toggle');
+        var tEn = t.getAttribute('data-en') === '1';
+        apiCall('vault/providers/toggle', 'POST', { provider: tProv, is_enabled: tEn }).then(function () {
+          setVaultMsg(tProv + (tEn ? ' enabled' : ' disabled'), 'pill-ok');
+          loadVault();
+          loadPulse();
+        });
         return;
       }
       if (t.hasAttribute('data-notif-ack')) {
